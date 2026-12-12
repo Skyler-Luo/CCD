@@ -7,6 +7,24 @@
   <a href="LICENSE">GPL-3.0</a>
 </div>
 
+[![浅色工作台 · 源码配置](assets/screenshots/workspace.png)](assets/screenshots/workspace.png)
+
+点击截图查看 2800 × 1800 原图。展开下方两项可查看深色排版和实际文档预览。
+
+<details>
+<summary>深色模式 · 字体、段落和页面边距</summary>
+
+[![深色模式下的页面排版](assets/screenshots/layout.png)](assets/screenshots/layout.png)
+
+</details>
+
+<details>
+<summary>文档预览 · 翻页、缩放和前后 30 页定位</summary>
+
+[![文档预览窗口](assets/screenshots/preview.png)](assets/screenshots/preview.png)
+
+</details>
+
 ## Windows 下载
 
 | v2.0.5 | 适用场景 |
@@ -75,12 +93,12 @@
 
 ## 从源码运行
 
-在 Windows 上使用 Python 3.11 和独立环境。已有 `ccd` 环境可跳过创建命令。
+在 Windows 上使用 Python 3.10 和独立环境。已有 `ccd` 环境可跳过创建命令。
 
 ```powershell
 git clone https://github.com/Skyler-Luo/CCD.git
 cd CCD
-conda create -n ccd python=3.11
+conda create -n ccd python=3.10
 conda activate ccd
 python -m pip install -r requirements.txt
 python main.py

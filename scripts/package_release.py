@@ -29,6 +29,9 @@ with tempfile.TemporaryDirectory() as folder:
             shutil.copy2(app/'CCD.exe',str(name)+'.exe')
         for file in ['LICENSE','README.md','THIRD-PARTY.txt','CHANGELOG.md']:
             shutil.copy2(file,app)
+        (app/'assets').mkdir(exist_ok=True)
+        shutil.copy2('assets/logo.png',app/'assets')
+        shutil.copytree('assets/screenshots',app/'assets'/'screenshots',dirs_exist_ok=True)
         shutil.make_archive(str(name),'zip',dist)
     checks = [hashlib.sha256(p.read_bytes()).hexdigest()+'  '+p.name for p in artifacts.iterdir()]
     (artifacts/(prefix+'-SHA256.txt')).write_text(chr(10).join(checks),encoding='ascii')
