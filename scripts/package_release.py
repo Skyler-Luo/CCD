@@ -27,7 +27,7 @@ with tempfile.TemporaryDirectory() as folder:
         app = dist if kind=='standalone' else dist/'CCD'
         if kind=='standalone':
             shutil.copy2(app/'CCD.exe',str(name)+'.exe')
-        for file in ['LICENSE','README.md','THIRD-PARTY.txt','CHANGELOG.md']:
+        for file in ['LICENSE','README.md','THIRD-PARTY.txt']:
             shutil.copy2(file,app)
         (app/'assets').mkdir(exist_ok=True)
         shutil.copy2('assets/logo.png',app/'assets')

@@ -2,9 +2,6 @@
   <img src="assets/logo.png" width="88" alt="CCD">
   <h1>CCD · 软件著作权源码文档生成器</h1>
   <p>从项目目录选取源码，检查过滤结果，按指定版式生成 Word 和 PDF。</p>
-  <a href="https://github.com/Skyler-Luo/CCD/releases/latest">下载最新版</a> ·
-  <a href="CHANGELOG.md">更新日志</a> ·
-  <a href="LICENSE">GPL-3.0</a>
 </div>
 
 [![浅色工作台 · 源码配置](assets/screenshots/workspace.png)](assets/screenshots/workspace.png)
@@ -111,7 +108,7 @@ python -m pip install pyinstaller
 .\build_release.bat v2.0.5
 ```
 
-打包结果写入 `release/`，脚本会拒绝覆盖同版本文件。发布新版本前请同步修改 `src/core/studio.py` 中的版本号和更新日志。
+打包结果写入 `release/`，脚本会拒绝覆盖同版本文件。发布新版本前请同步修改 `src/core/studio.py` 中的版本号。
 
 ## 项目结构
 
