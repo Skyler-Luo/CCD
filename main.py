@@ -1,3 +1,7 @@
+if __name__ == '__main__':
+    import multiprocessing
+    multiprocessing.freeze_support()
+
 # -*- coding: utf-8 -*-
 """
 CCD GUI 启动入口

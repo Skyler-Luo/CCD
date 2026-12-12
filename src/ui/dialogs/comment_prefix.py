@@ -40,31 +40,27 @@ COMMENT_PREFIX_BY_LANG = {
     'perl': ['#', '=begin', '=end']
 }
 
-class CommentPrefixDialog(QDialog):
+from src.ui.prompts import Panel, header as panel_header, search_list, finish
+
+class CommentPrefixDialog(Panel):
     """注释前缀选择对话框"""
     def __init__(self, langs, selected_langs, parent=None):
         super().__init__(parent)
         self.setWindowTitle('选择注释前缀')
-        self.resize(420, 460)
+        self.resize(500, 570)
         self.setAttribute(Qt.WA_StyledBackground, True)
-        FluentStyleSheet.DIALOG.apply(self)
+
         set_window_dark_title_bar(self, isDarkTheme(), 0x002B2B2B if isDarkTheme() else 0x00F3F3F3)
         self.setWindowFlags((self.windowFlags() | Qt.Window) & ~Qt.WindowContextHelpButtonHint)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 16, 16, 16)
         layout.setSpacing(12)
 
-        header = StrongBodyLabel('按语言选择注释前缀')
-        header.setStyleSheet('font-size: 13px;')
-        layout.addWidget(header)
-
-        hint = CaptionLabel('勾选语言后将应用对应的注释前缀')
-        hint.setStyleSheet('font-size: 12px;')
-        layout.addWidget(hint)
-
+        panel_header(layout,'注释前缀','选择语言，为未识别的文件补充注释规则。','EDIT')
         self.list_widget = ListWidget()
+        search_list(layout,self.list_widget,'搜索语言或注释符号')
         self.list_widget.setSelectionMode(QAbstractItemView.NoSelection)
-        self.list_widget.setAlternatingRowColors(True)
+        self.list_widget.setAlternatingRowColors(False)
         for lang in langs:
             prefixes = list(COMMENT_PREFIX_BY_LANG.get(lang, []))
             if lang in ('c', 'cpp', 'java', 'javascript', 'typescript') and '//' not in prefixes:
@@ -85,7 +81,7 @@ class CommentPrefixDialog(QDialog):
         action_layout.setContentsMargins(0, 0, 0, 0)
         action_layout.setSpacing(8)
         self.select_all_btn = PushButton('全选')
-        self.clear_btn = PushButton('清空')
+        self.clear_btn = PushButton('取消全选')
         action_layout.addWidget(self.select_all_btn)
         action_layout.addWidget(self.clear_btn)
         action_layout.addStretch(1)

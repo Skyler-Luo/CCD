@@ -43,8 +43,8 @@ class GeneratorWindowUI:
         layout.setSpacing(16)
 
         # 3. 头部标题行
-        title = TitleLabel('软件著作权源代码文档生成器')
-        subtitle = CaptionLabel('支持多目录扫描、注释过滤、模板与排版参数配置')
+        title = TitleLabel('CCD   /   源码工作台')
+        subtitle = CaptionLabel('选择源码与输出位置，检查过滤结果，再预览或生成文档。')
         title.setFont(QFont('Microsoft YaHei', 18, QFont.Bold))
         subtitle.setStyleSheet('font-size: 12px;')
         subtitle.setWordWrap(True)
@@ -65,6 +65,7 @@ class GeneratorWindowUI:
         header_layout.addWidget(window.theme_combo)
         layout.addWidget(header_row)
         layout.addWidget(subtitle)
+        window.toolbar_layout = layout
 
         # 4. 声明右侧控制栏
         right_column = QWidget()
@@ -74,7 +75,7 @@ class GeneratorWindowUI:
         right_layout.setSpacing(16)
 
         # 5. 源码设置卡片
-        source_group, source_layout = self._create_group('源码设置')
+        source_group, source_layout = self._create_group('01    源码范围')
         source_grid = QGridLayout()
         source_grid.setHorizontalSpacing(12)
         source_grid.setVerticalSpacing(12)
@@ -169,7 +170,7 @@ class GeneratorWindowUI:
 
         # 文件编码
         window.encoding_combo = ComboBox()
-        window.encoding_combo.addItems(['自动', 'utf-8', 'utf-8-sig', 'gbk', 'gb18030'])
+        window.encoding_combo.addItems(['自动', 'utf-8', 'utf-8-sig', 'gbk', 'gb18030', 'utf-16'])
         window.encoding_combo.setMinimumHeight(32)
         source_grid.addWidget(BodyLabel('文件编码'), 4, 0)
         source_grid.addWidget(window.encoding_combo, 4, 1)
@@ -191,7 +192,7 @@ class GeneratorWindowUI:
         layout.addWidget(source_group)
 
         # 6. 文档设置卡片
-        output_group, output_layout = self._create_group('文档设置')
+        output_group, output_layout = self._create_group('02    输出与模板')
         output_grid = QGridLayout()
         output_grid.setHorizontalSpacing(12)
         output_grid.setVerticalSpacing(12)
@@ -257,7 +258,7 @@ class GeneratorWindowUI:
         layout.addWidget(output_group)
 
         # 7. 排版设置卡片
-        style_group, style_layout = self._create_group('排版设置')
+        style_group, style_layout = self._create_group('正文与页眉')
         
         # === 字体设置 ===
         font_section = StrongBodyLabel('字体设置')
@@ -289,14 +290,14 @@ class GeneratorWindowUI:
         window.header_font_combo.addItems(['Arial', 'Times New Roman', '仿宋', '黑体', '楷体', '宋体', '微软雅黑'])
         window.header_font_combo.setCurrentText('宋体')
         window.header_font_combo.setMinimumHeight(32)
-        font_grid.addWidget(BodyLabel('页眉页脚字体'), 2, 0)
+        font_grid.addWidget(BodyLabel('页眉与页脚字体'), 2, 0)
         font_grid.addWidget(window.header_font_combo, 2, 1)
 
         window.header_font_size_spin = DoubleSpinBox()
         window.header_font_size_spin.setRange(1.0, 72.0)
         window.header_font_size_spin.setValue(10.5)
         window.header_font_size_spin.setMinimumHeight(32)
-        font_grid.addWidget(BodyLabel('页眉页脚字号'), 3, 0)
+        font_grid.addWidget(BodyLabel('页眉与页脚字号'), 3, 0)
         font_grid.addWidget(window.header_font_size_spin, 3, 1)
 
         # 分隔线
@@ -320,21 +321,21 @@ class GeneratorWindowUI:
         window.space_before_spin.setRange(0.0, 72.0)
         window.space_before_spin.setValue(0.0)
         window.space_before_spin.setMinimumHeight(32)
-        para_grid.addWidget(BodyLabel('段前间距(pt)'), 0, 0)
+        para_grid.addWidget(BodyLabel('段前间距（磅）'), 0, 0)
         para_grid.addWidget(window.space_before_spin, 0, 1)
 
         window.space_after_spin = DoubleSpinBox()
         window.space_after_spin.setRange(0.0, 72.0)
         window.space_after_spin.setValue(2.3)
         window.space_after_spin.setMinimumHeight(32)
-        para_grid.addWidget(BodyLabel('段后间距(pt)'), 1, 0)
+        para_grid.addWidget(BodyLabel('段后间距（磅）'), 1, 0)
         para_grid.addWidget(window.space_after_spin, 1, 1)
 
         window.line_spacing_spin = DoubleSpinBox()
-        window.line_spacing_spin.setRange(0.0, 72.0)
+        window.line_spacing_spin.setRange(1.0, 72.0)
         window.line_spacing_spin.setValue(10.5)
         window.line_spacing_spin.setMinimumHeight(32)
-        para_grid.addWidget(BodyLabel('行距(pt)'), 2, 0)
+        para_grid.addWidget(BodyLabel('固定行距（磅）'), 2, 0)
         para_grid.addWidget(window.line_spacing_spin, 2, 1)
 
         # 分隔线
@@ -478,6 +479,15 @@ class GeneratorWindowUI:
         style_layout.addWidget(style_btn_row)
 
         layout.addWidget(style_group)
+        window.styles_panel = style_group
+        # Persistent right-side section shortcuts.
+        shortcuts = QHBoxLayout()
+        for label, panel in [('源码',source_group),('文档',output_group),('排版',style_group)]:
+            button = PushButton(label)
+            button.clicked.connect(lambda checked=False, target=panel:
+                scroll.verticalScrollBar().setValue(max(0,target.y()-12)))
+            shortcuts.addWidget(button)
+        right_layout.addLayout(shortcuts)
 
         # 8. 运行概览卡片
         summary_group, summary_layout = self._create_group('运行概览')
@@ -491,7 +501,7 @@ class GeneratorWindowUI:
         right_layout.addWidget(summary_group)
 
         # 9. 操作区卡片
-        action_group, action_layout = self._create_group('操作区')
+        action_group, action_layout = self._create_group('生成与导出')
         action_row = QWidget()
         action_row_layout = QVBoxLayout(action_row)
         action_row_layout.setContentsMargins(0, 0, 0, 0)
@@ -531,12 +541,23 @@ class GeneratorWindowUI:
         window.status_label.setWordWrap(True)
         window.status_label.setStyleSheet('font-size: 12px;')
         action_layout.addWidget(window.status_label)
-        right_layout.addWidget(action_group)
+        right_layout.insertWidget(1,action_group)
+        window.tools_layout = right_layout
+        window.summary_body.setTextFormat(Qt.PlainText)
+        window.status_label.setTextFormat(Qt.PlainText)
+        window.status_label.setWordWrap(True)
+        for panel in (source_group,output_group,style_group,summary_group,action_group):
+            panel.layout().setContentsMargins(20,18,20,18)
         right_layout.addStretch(1)
 
         layout.addStretch(1)
         wrapper_layout.addWidget(scroll, 1)
-        wrapper_layout.addWidget(right_column)
+        sidebar = ScrollArea(window)
+        sidebar.setWidgetResizable(True)
+        sidebar.enableTransparentBackground()
+        sidebar.setWidget(right_column)
+        sidebar.setFixedWidth(370)
+        wrapper_layout.addWidget(sidebar)
 
         # 10. 信号与事件槽绑定 (绑定回 window 的方法)
         window.add_indir_btn.clicked.connect(window.add_indir)

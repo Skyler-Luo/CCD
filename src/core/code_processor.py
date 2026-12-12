@@ -27,11 +27,16 @@ DEFAULT_SKIP_FILES = [
 ]
 
 LANGUAGE_BY_EXT = {
-    'py': 'python',
+    'py': 'python', 'pyw': 'python', 'pyi': 'python',
+    'vue': 'vue',
+    'mjs': 'javascript',
+    'cjs': 'javascript',
+    'hh': 'cpp',
+    'cxx': 'cpp',
     'js': 'javascript',
     'jsx': 'javascript',
     'ts': 'typescript',
-    'tsx': 'typescript',
+    'tsx': 'tsx',
     'go': 'go',
     'php': 'php',
     'cs': 'csharp',
@@ -98,7 +103,7 @@ def normalize_paths(paths):
     """将路径转为绝对路径并去重（大小写不敏感）"""
     if not paths:
         return []
-    normalized = [abspath(item).rstrip(os.sep) for item in paths if item]
+    normalized = [os.path.normpath(abspath(item)) for item in paths if item]
     seen = set()
     unique = []
     for item in normalized:
@@ -110,15 +115,28 @@ def normalize_paths(paths):
 
 
 def read_gitignore_excludes(indirs):
-    """读取.gitignore并提取静态路径排除项（忽略通配符和否定规则）"""
+    """使用 Git 展开排除规则，缺少 Git 时读取静态路径"""
     excludes = []
+    import subprocess
     for indir in indirs:
         root = abspath(indir)
         if not os.path.isdir(root):
             continue
+        # Ask Git to expand nested .gitignore rules, globs and exceptions.
+        try:
+            result = subprocess.run(['git','-C',root,'ls-files','--others','--ignored',
+                '--exclude-per-directory=.gitignore','--directory','-z','--','.'],
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True,
+                creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+            for item in result.stdout.decode('utf8').split('\0'):
+                if item:
+                    excludes.append(os.path.normpath(os.path.join(root, item)))
+            continue
+        except (OSError, UnicodeError, subprocess.CalledProcessError):
+            pass
         for current_root, dirs, files in os.walk(root):
             # 过滤掉不需要遍历的目录以优化性能，例如 .git, node_modules 等
-            dirs[:] = [d for d in dirs if d not in DEFAULT_SKIP_DIRS and not d.startswith('.')]
+            dirs[:] = [d for d in dirs if d not in DEFAULT_SKIP_DIRS and not d.startswith('.') and not getattr(os.lstat(os.path.join(current_root,d)), 'st_file_attributes',0) & 1024]
             if '.gitignore' not in files:
                 continue
             gitignore_path = os.path.join(current_root, '.gitignore')
@@ -146,9 +164,9 @@ def is_binary_file(file_path):
     try:
         with open(file_path, 'rb') as fp:
             chunk = fp.read(2048)
-        return b'\x00' in chunk
-    except OSError:
-        return True
+        return not chunk.startswith((b'\xff\xfe', b'\xfe\xff')) and b'\x00' in chunk
+    except OSError as exc:
+        raise OSError(f"无法读取文件：{file_path}") from exc
 
 
 def decode_content(file_path, encoding):
@@ -162,6 +180,8 @@ def decode_content(file_path, encoding):
     try:
         with open(file_path, 'rb') as fp:
             data = fp.read()
+        if data.startswith((b'\xff\xfe', b'\xfe\xff')):
+            return data.decode('utf-16')
         for name in ('utf-8-sig', 'utf-8', 'gb18030', 'gbk'):
             try:
                 return data.decode(name)
@@ -182,10 +202,18 @@ def get_language_by_extension(file_path):
 
 def strip_comments(content, language):
     """按语言规则移除注释内容（尽量保留字符串字面量）"""
+    if language == 'vue':
+        def section(match):
+            if match.group(1) is None:
+                return '\n' * match.group().count('\n') or ' '
+            lang = 'css' if match.group(2).lower() == 'style' else 'javascript'
+            return match.group(1) + strip_comments(match.group(3), lang) + match.group(4)
+        return re.sub(r'(<(script|style)\b[^>]*>)(.*?)(</\2\s*>)|<!--.*?-->', section, content, flags=re.I | re.S)
     if language == 'python':
         try:
             tokens = list(tokenize.generate_tokens(io.StringIO(content).readline))
         except (SyntaxError, tokenize.TokenError):
+            logger.warning('Python 词法分析失败，保留原文')
             return content
 
         spans = [
@@ -196,23 +224,27 @@ def strip_comments(content, language):
         try:
             tree = ast.parse(content)
         except SyntaxError:
+            logger.warning('Python 语法分析失败，只过滤井号注释')
             tree = None
         if tree is not None:
             source_lines = content.splitlines()
-            nodes = [tree]
-            nodes.extend(node for node in ast.walk(tree)
-                         if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)))
-            for node in nodes:
-                if not node.body:
-                    continue
-                first = node.body[0]
+            docs = {node.body[0] for node in ast.walk(tree)
+                    if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and node.body}
+            for first in ast.walk(tree):
                 if (isinstance(first, ast.Expr)
                         and isinstance(first.value, ast.Constant)
                         and isinstance(first.value.value, str)):
+                    if first not in docs:
+                        literal = ast.get_source_segment(content, first.value) or ''
+                        if not literal.lstrip('rRuU').startswith(('"' * 3, "'" * 3)):
+                            continue
                     start_line = source_lines[first.lineno - 1]
                     end_line = source_lines[first.end_lineno - 1]
                     start_col = len(start_line.encode('utf-8')[:first.col_offset].decode('utf-8'))
                     end_col = len(end_line.encode('utf-8')[:first.end_col_offset].decode('utf-8'))
+                    separator = re.match(r'[ \t]*;[ \t]*',end_line[end_col:])
+                    if separator:
+                        end_col += separator.end()
                     spans.append(((first.lineno, start_col), (first.end_lineno, end_col)))
 
         lines = content.splitlines(keepends=True)
@@ -231,17 +263,33 @@ def strip_comments(content, language):
                 lines[end_index] = lines[end_index][end_col:]
         return ''.join(lines)
     
+    if language in ('javascript','typescript','tsx','go','java','c','cpp'):
+        from .syntax import remove
+        try:
+            return remove(content,language)
+        except (ImportError, ValueError, RuntimeError):
+            logger.warning('Tree-sitter 不可用，使用兼容模式')
     pattern = COMMENT_REGEX_BY_LANG.get(language)
     if not pattern:
         return content
-    if language in ('html', 'xml', 'css'):
-        return pattern.sub('', content)
-    return pattern.sub(lambda m: m.group(1) if m.group(1) else '', content)
+    if language == 'go':
+        pattern = COMMENT_REGEX_BY_LANG['javascript']
+    elif language == 'css':
+        pattern = re.compile(r"""("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|/\*[\s\S]*?\*/""")
+    elif language == 'cpp':
+        pattern = re.compile(r'(R"(?P<delim>[^ ()\\]{0,16})\([\s\S]*?\)(?P=delim)")|' + COMMENT_REGEX_BY_LANG['cpp'].pattern, re.MULTILINE)
+
+    def replacement(match):
+        if match.lastindex:
+            return match.group()
+        return '\n' * match.group().count('\n') or ' '
+    return pattern.sub(replacement, content)
 
 
 def filter_lines(content, language, skip_blank_lines, skip_comment_lines, comment_chars):
     """按规则过滤源码内容为需要写入文档的行列表"""
     text = content
+    comment_chars = comment_chars or DEFAULT_COMMENT_CHARS
     if skip_comment_lines:
         if language:
             text = strip_comments(text, language)
@@ -250,12 +298,19 @@ def filter_lines(content, language, skip_blank_lines, skip_comment_lines, commen
                     if not any(line.lstrip().startswith(ch) for ch in comment_chars)]
             text = '\n'.join(lines)
     
-    lines = text.splitlines()
+    # Make XML-incompatible control bytes visible instead of dropping source text.
+    lines = [re.sub(r'[\x00-\x08\x0e-\x1f\ufffe\uffff]',lambda m: ascii(m.group())[1:-1],line)
+             for line in text.splitlines()]
     if skip_blank_lines:
         lines = [line for line in lines if line.strip()]
     return lines
 
 # ==================== 文本处理工具 ====================
+
+def path_lines(text):
+    """One path per line. Commas and semicolons are valid filename characters."""
+    return [line.strip() for line in text.splitlines() if line.strip()]
+
 
 def normalize_items(text):
     """将多行/逗号/分号分隔的文本整理为字符串列表"""
@@ -268,3 +323,15 @@ def normalize_items(text):
 def normalize_exts(exts):
     """规范化后缀列表（去空白、去掉前导 '.'）"""
     return [ext.strip().lstrip('.') for ext in exts if ext.strip()]
+
+
+def process_source(content, language, blank, comments, prefixes):
+    raw = content.splitlines()
+    clean = filter_lines(content, language, False, True, prefixes)
+    lines = clean if comments else filter_lines(content,language,False,False,prefixes)
+    if blank:
+        lines = [line for line in lines if line.strip()]
+    empty = sum(not line.strip() for line in raw)
+    code = sum(bool(line.strip()) for line in clean)
+    return lines, dict(raw_lines=len(raw), blank_lines=empty, code_lines=code,
+                       comment_lines=max(0, len(raw)-empty-code), total_lines=len(lines))

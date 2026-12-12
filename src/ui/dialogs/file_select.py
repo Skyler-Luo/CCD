@@ -24,6 +24,8 @@ from src.utils.theme_utils import set_window_dark_title_bar
 
 
 
+from src.ui.prompts import Panel, header as panel_header, search_list, finish
+
 class CodeHighlighter(QSyntaxHighlighter):
     """用于代码预览区域的轻量级语法高亮器，支持深浅色模式自动适配"""
     def __init__(self, parent=None):
@@ -82,14 +84,14 @@ def format_file_size(size_bytes):
         return '{:.1f} GB'.format(size_bytes / (1024 * 1024 * 1024))
 
 
-class FileSelectDialog(QDialog):
+class FileSelectDialog(Panel):
     """文件多选对话框，左右两栏布局，支持多选、顺序调整和文件预览"""
     def __init__(self, files, selected_files, config=None, parent=None):
         super().__init__(parent)
         self.setWindowTitle('选择源文件并排序')
-        self.resize(900, 700)
+        self.resize(1080, 750)
         self.setAttribute(Qt.WA_StyledBackground, True)
-        FluentStyleSheet.DIALOG.apply(self)
+
         set_window_dark_title_bar(self, isDarkTheme(), 0x002B2B2B if isDarkTheme() else 0x00F3F3F3)
         self.setWindowFlags((self.windowFlags() | Qt.Window) & ~Qt.WindowContextHelpButtonHint)
         
@@ -98,16 +100,17 @@ class FileSelectDialog(QDialog):
         main_layout.setSpacing(12)
         
         # 保存过滤配置
+        self.redact = bool(config and config.get('redact'))
         self.skip_blank_lines = config.get('skip_blank_lines', True) if config else True
         self.skip_comment_lines = config.get('skip_comment_lines', True) if config else True
         self.comment_chars = config.get('comment_chars', []) if config else []
         self.encoding = config.get('encoding', 'auto') if config else 'auto'
         # 标题和提示
-        header = StrongBodyLabel('选择源文件并排序')
-        header.setStyleSheet('font-size: 14px;')
+        header = StrongBodyLabel('源码选择与排序')
+        header.setStyleSheet('font-size: 19px;font-weight:600;')
         main_layout.addWidget(header)
 
-        hint = CaptionLabel('从左侧选择文件添加到右侧，可调整右侧文件顺序，支持多选操作')
+        hint = CaptionLabel('双击文件可在两栏间移动。文档按右侧列表从上到下生成。')
         hint.setStyleSheet('font-size: 12px;')
         main_layout.addWidget(hint)
 
@@ -131,13 +134,13 @@ class FileSelectDialog(QDialog):
         sort_layout.setContentsMargins(0, 0, 0, 0)
         sort_layout.setSpacing(8)
         
-        sort_label = CaptionLabel('排序:')
+        sort_label = CaptionLabel('排序方式')
         sort_label.setStyleSheet('font-size: 11px;')
         sort_layout.addWidget(sort_label)
         
         self.sort_combo = ComboBox()
-        self.sort_combo.addItems(['默认顺序', '按文件名', '按代码行数↓', '按代码行数↑'])
-        self.sort_combo.setFixedWidth(120)
+        self.sort_combo.addItems(['默认顺序', '按文件名', '按代码行数↓', '按代码行数↑', '按大小↓', '按文件类型', '入口优先'])
+        self.sort_combo.setFixedWidth(155)
         self.sort_combo.currentTextChanged.connect(self._sort_available_files)
         sort_layout.addWidget(self.sort_combo)
         sort_layout.addStretch(1)
@@ -145,7 +148,7 @@ class FileSelectDialog(QDialog):
         left_layout.addWidget(sort_row)
         
         self.search_box = LineEdit()
-        self.search_box.setPlaceholderText('搜索文件...')
+        self.search_box.setPlaceholderText('搜索文件名或路径')
         self.search_box.textChanged.connect(self._filter_available_files)
         left_layout.addWidget(self.search_box)
         
@@ -169,7 +172,7 @@ class FileSelectDialog(QDialog):
         middle_layout.setSpacing(8)
         middle_layout.addStretch(1)
         
-        self.add_btn = PrimaryPushButton('添加 >>')
+        self.add_btn = PrimaryPushButton('添加 →')
         self.add_btn.setMinimumWidth(100)
         self.add_btn.setMinimumHeight(36)
         middle_layout.addWidget(self.add_btn)
@@ -180,7 +183,7 @@ class FileSelectDialog(QDialog):
         
         middle_layout.addSpacing(20)
         
-        self.remove_btn = PushButton('<< 移除')
+        self.remove_btn = PushButton('← 移除')
         self.remove_btn.setMinimumWidth(100)
         self.remove_btn.setMinimumHeight(36)
         middle_layout.addWidget(self.remove_btn)
@@ -198,7 +201,7 @@ class FileSelectDialog(QDialog):
         right_layout.setContentsMargins(12, 12, 12, 12)
         right_layout.setSpacing(8)
         
-        right_header = StrongBodyLabel('已选文件（按顺序生成）')
+        right_header = StrongBodyLabel('生成顺序')
         right_header.setStyleSheet('font-size: 13px;')
         right_layout.addWidget(right_header)
         
@@ -245,7 +248,7 @@ class FileSelectDialog(QDialog):
         preview_header.setStyleSheet('font-size: 13px;')
         preview_header_layout.addWidget(preview_header)
         
-        self.preview_lines_label = CaptionLabel('预览行数:')
+        self.preview_lines_label = CaptionLabel('显示行数')
         self.preview_lines_label.setStyleSheet('font-size: 11px;')
         self.preview_lines_combo = ComboBox()
         self.preview_lines_combo.addItems(['20', '50', '100', '200'])
@@ -254,6 +257,10 @@ class FileSelectDialog(QDialog):
         self.preview_lines_combo.currentTextChanged.connect(self._refresh_preview)
         preview_header_layout.addWidget(self.preview_lines_label)
         preview_header_layout.addWidget(self.preview_lines_combo)
+        self.filtered = ComboBox()
+        self.filtered.addItems(['过滤结果', '原始源码'])
+        self.filtered.currentTextChanged.connect(self._refresh_preview)
+        preview_header_layout.addWidget(self.filtered)
         preview_header_layout.addStretch(1)
         
         self.preview_info_label = CaptionLabel('')
@@ -264,7 +271,8 @@ class FileSelectDialog(QDialog):
         
         self.preview_text = TextEdit()
         self.preview_text.setReadOnly(True)
-        self.preview_text.setPlaceholderText('点击文件名查看预览...')
+        self.preview_text.setObjectName('codeView')
+        self.preview_text.setPlaceholderText('选择一个文件即可查看源码')
         self.preview_text.setMinimumHeight(150)
         self.preview_text.setMaximumHeight(200)
         from PyQt5.QtGui import QFont
@@ -341,7 +349,18 @@ class FileSelectDialog(QDialog):
     def _stop_worker(self):
         if hasattr(self, 'loader_worker') and self.loader_worker and self.loader_worker.isRunning():
             self.loader_worker.requestInterruption()
-            self.loader_worker.wait()
+            # Keep the worker alive without blocking the main UI thread.
+            from PyQt5.QtWidgets import QApplication
+            from PyQt5.QtCore import QTimer
+            worker = self.loader_worker
+            self.loader_worker = None
+            worker.setParent(QApplication.instance())
+            def release():
+                if worker.isRunning():
+                    QTimer.singleShot(150,release)
+                else:
+                    worker.setParent(None)
+            QTimer.singleShot(150,release)
 
     def _on_file_processed(self, file_path, info):
         self._file_cache[file_path] = info
@@ -418,6 +437,13 @@ class FileSelectDialog(QDialog):
         if sort_mode == '默认顺序':
             file_indices = {file: idx for idx, file in enumerate(self.all_files)}
             items.sort(key=lambda x: file_indices.get(x, 999999))
+        elif sort_mode == '按大小↓':
+            items.sort(key=lambda x: self._get_file_info_fast(x)['size'], reverse=True)
+        elif sort_mode == '按文件类型':
+            items.sort(key=lambda x: (os.path.splitext(x)[1].lower(), x.lower()))
+        elif sort_mode == '入口优先':
+            items.sort(key=lambda x: os.path.splitext(os.path.basename(x))[0].lower() not in
+                       ('main','app','index','__main__','program','manage'))
         elif sort_mode == '按文件名':
             items.sort(key=lambda x: os.path.basename(x).lower())
         elif sort_mode == '按代码行数↓':
@@ -653,7 +679,7 @@ class FileSelectDialog(QDialog):
         if item:
             self._preview_file(item.text())
     
-    def _refresh_preview(self):
+    def _refresh_preview(self, *_):
         """刷新当前预览"""
         if self._current_preview_file:
             self._preview_file(self._current_preview_file)
@@ -678,6 +704,13 @@ class FileSelectDialog(QDialog):
             content = decode_content(file_path, self.encoding)
             
             all_lines = content.splitlines()
+            if self.filtered.currentIndex() == 0:
+                if self.redact:
+                    from src.core.studio import mask
+                    content = mask(content)
+                all_lines = filter_lines(content, get_language_by_extension(file_path),
+                                         self.skip_blank_lines, self.skip_comment_lines, self.comment_chars)
+            total_lines = len(all_lines)
             
             preview_lines = all_lines[:max_lines]
             preview_content = '\n'.join(preview_lines)
@@ -687,14 +720,14 @@ class FileSelectDialog(QDialog):
                     total_lines - max_lines, total_lines
                 )
             
-            self.preview_text.setText(preview_content)
+            self.preview_text.setPlainText(preview_content)
             
             file_name = os.path.basename(file_path)
             language = get_language_by_extension(file_path)
-            lang_str = ' | 语言: {}'.format(language) if language else ''
+            lang_str = '  ·  {}'.format(language) if language else ''
             
             # 显示文件名、大小、行数、语言
-            self.preview_info_label.setText('文件: {} | 大小: {} | 行数: {}{}'.format(
+            self.preview_info_label.setText('{}  ·  {}  ·  {} 行{}'.format(
                 file_name, size_str, total_lines, lang_str
             ))
             
@@ -706,7 +739,7 @@ class FileSelectDialog(QDialog):
         """更新统计信息"""
         available_visible = sum(1 for i in range(self.available_list.count()) 
                                if not self.available_list.item(i).isHidden())
-        self.available_count_label.setText('可选: {} 项'.format(available_visible))
+        self.available_count_label.setText('可选 {} 个文件'.format(available_visible))
         
         selected_count = self.selected_list.count()
         
@@ -722,12 +755,12 @@ class FileSelectDialog(QDialog):
         if total_lines > 0:
             # 显示：已选文件数 | 总行数 | 过滤后行数
             self.selected_count_label.setText(
-                '已选: {} 项 | 总计: {} 行 | 过滤后: {} 行'.format(
+                '已选 {} 个文件 | 总计: {} 行 | 过滤后: {} 行'.format(
                     selected_count, total_lines, total_filtered_lines
                 )
             )
         else:
-            self.selected_count_label.setText('已选: {} 项'.format(selected_count))
+            self.selected_count_label.setText('已选 {} 个文件'.format(selected_count))
     
     def get_selected(self):
         """返回选中的文件列表，按照右栏顺序"""

@@ -36,7 +36,7 @@ def check_word_available():
         return False, f"检查Word时出错: {str(e)}"
 
 
-def extract_60_pages(input_docx, output_docx):
+def extract_60_pages(input_docx, output_docx, spec='+30,-30', original=False):
     """
     原地从Word文档中提取前30页和后30页，微调生成新的60页文档，无需依赖剪贴板复制粘贴
     
@@ -70,8 +70,8 @@ def extract_60_pages(input_docx, output_docx):
     com_initialized = False
     
     try:
-        # 初始化 COM 为 MTA 模式，避免 Word 占用时弹出无法关闭的 Server Busy 弹窗导致卡死
-        pythoncom.CoInitializeEx(pythoncom.COINIT_MULTITHREADED)
+        # 初始化 COM 为 STA 模式，避免 Word 占用时弹出无法关闭的 Server Busy 弹窗导致卡死
+        pythoncom.CoInitializeEx(pythoncom.COINIT_APARTMENTTHREADED)
         com_initialized = True
         import shutil
         input_docx = os.path.abspath(input_docx)
@@ -88,89 +88,46 @@ def extract_60_pages(input_docx, output_docx):
         
         # 打开输出文档
         logger.info(f"打开文档: {output_docx}")
-        doc = word.Documents.Open(output_docx)
+        doc = word.Documents.Open(output_docx, AddToRecentFiles=False)
         
         # 重新分页计算
         doc.Repaginate()
         total_pages = doc.ComputeStatistics(wdStatisticPages)
         logger.info(f"原文档总页数: {total_pages}")
         
-        # 若总页数少于或等于60页，无需裁剪，直接返回
-        if total_pages <= 60:
-            logger.info(f"原文档只有 {total_pages} 页，无需裁剪提取，直接结束")
-            doc.Close(True)
-            doc = None
-            return {
-                'success': True,
-                'total_pages': total_pages,
-                'output_pages': total_pages,
-                'message': f'文档只有{total_pages}页，已直接保留'
-            }
-        
-        # 1. 精确删除中间超出前30和后30页的范围
-        delete_start_page = 31
-        delete_end_page = total_pages - 29
-        
-        logger.info(f"进行原地裁剪：删除第 {delete_start_page} 页起始到第 {delete_end_page} 页起始之间的内容")
-        
-        # 定位起始与结束偏移位置
-        doc.Range(0, 0).Select()
-        word.Selection.GoTo(What=wdGoToPage, Which=wdGoToAbsolute, Count=delete_start_page)
-        delete_start_pos = word.Selection.Start
-        
-        word.Selection.GoTo(What=wdGoToPage, Which=wdGoToAbsolute, Count=delete_end_page)
-        delete_end_pos = word.Selection.Start
-        
-        if delete_start_pos < delete_end_pos:
-            doc.Range(delete_start_pos, delete_end_pos).Delete()
-        
-        # 再次强制重新分页计算
+        from .studio import page_groups
+        groups = page_groups(spec,total_pages)
+        expected = sum(b-a+1 for a,b in groups)
+        def position(page):
+            return doc.GoTo(What=1, Which=1, Count=page).Start if page<=total_pages else doc.Content.End-1
+        # Capture offsets before modifying the document. Work backwards.
+        spans = [(position(a),position(b+1),a) for a,b in groups]
+        limit = doc.Content.End-1
+        for idx in range(len(spans)-1,-1,-1):
+            start,end,page = spans[idx]
+            if end < limit:
+                doc.Range(end,limit).Delete()
+                if original and idx+1 < len(spans):
+                    doc.Range(end,end).InsertBreak(2)
+            limit = start
+        if limit:
+            doc.Range(0,limit).Delete()
+        if original:
+            if doc.Sections.Count != len(groups):
+                raise ValueError('多节模板无法可靠保留原页码')
+            for idx,(a,b) in enumerate(groups,1):
+                section = doc.Sections(idx)
+                for field in (section.Headers(1),section.Footers(1)):
+                    if field.PageNumbers.Count:
+                        field.PageNumbers.RestartNumberingAtSection = True
+                        field.PageNumbers.StartingNumber = a
         doc.Repaginate()
-        actual_pages = doc.ComputeStatistics(wdStatisticPages)
-        logger.info(f"原地初次裁剪后实际页数: {actual_pages}")
-        
-        # 2. 动态页数对齐微调
-        if actual_pages > 60:
-            pages_to_remove = actual_pages - 60
-            logger.info(f"微调：裁剪后有 {actual_pages} 页，再次删除中间多余的 {pages_to_remove} 页")
-            _delete_document_range(word, doc, 31, 30 + pages_to_remove)
-            doc.Repaginate()
-            actual_pages = doc.ComputeStatistics(wdStatisticPages)
-            logger.info(f"微调后页数: {actual_pages}")
-            
-        elif actual_pages < 60:
-            pages_needed = 60 - actual_pages
-            logger.info(f"微调：裁剪后仅有 {actual_pages} 页，需要从原文档补充中间区域 {pages_needed} 页")
-            _insert_middle_pages_fallback(word, doc, input_docx, pages_needed)
-            doc.Repaginate()
-            actual_pages = doc.ComputeStatistics(wdStatisticPages)
-            logger.info(f"补充微调后页数: {actual_pages}")
-            
-        # 3. 清理空段落和多余分页符以校准行格式
-        logger.info("开始清理文档格式垃圾...")
-        _clean_header_footer_paragraphs(doc, wdHeaderFooterPrimary)
-        _clean_document_breaks(word, doc, wdStory)
-        
-        # 终存与统计最终页数
         doc.Save()
-        doc.Repaginate()
         output_pages = doc.ComputeStatistics(wdStatisticPages)
-        
-        doc.Close(True)
+        doc.Close(False)
         doc = None
-        
-        logger.info(f"原地裁剪文档成功！最终页数: {output_pages}")
-        
-        if output_pages != 60:
-            logger.warning(f"警告：生成的文档实际为 {output_pages} 页，不是预期的60页")
-            
-        return {
-            'success': True,
-            'total_pages': total_pages,
-            'output_pages': output_pages,
-            'message': f'成功从{total_pages}页文档中原地提取前30页和后30页并完成校正'
-        }
-        
+        return dict(success=output_pages==expected,total_pages=total_pages,output_pages=output_pages,
+                    message=f'提取后为 {output_pages} 页，目标 {expected} 页')
     except Exception as e:
         logger.error(f"原地裁剪 Word COM 操作失败: {str(e)}", exc_info=True)
         return {
@@ -198,106 +155,6 @@ def extract_60_pages(input_docx, output_docx):
                 pass
 
 
-def _delete_document_range(word, doc, start_page, end_page):
-    """（私有辅助方法）原地删除文档中指定页码范围的内容"""
-    wdGoToPage = 1
-    wdGoToAbsolute = 1
-    
-    doc.Range(0, 0).Select()
-    word.Selection.GoTo(What=wdGoToPage, Which=wdGoToAbsolute, Count=start_page)
-    start_pos = word.Selection.Start
-    
-    word.Selection.GoTo(What=wdGoToPage, Which=wdGoToAbsolute, Count=end_page + 1)
-    end_pos = word.Selection.Start
-    
-    if start_pos < end_pos:
-        doc.Range(start_pos, end_pos).Delete()
-
-
-def _insert_middle_pages_fallback(word, doc, input_docx, pages_needed):
-    """（私有辅助方法）从原文档拷贝指定数量 of 页码并插入到当前文档第31页位置"""
-    wdGoToPage = 1
-    wdGoToAbsolute = 1
-    
-    # 重新打开原文档读取
-    source_doc = word.Documents.Open(input_docx, ReadOnly=True)
-    try:
-        middle_start = 31
-        fill_end_page = middle_start + pages_needed - 1
-        
-        logger.info(f"从只读原文档第 {middle_start} 页到第 {fill_end_page} 页读取内容并拷贝...")
-        source_doc.Range(0, 0).Select()
-        word.Selection.GoTo(What=wdGoToPage, Which=wdGoToAbsolute, Count=middle_start)
-        fill_start_pos = word.Selection.Start
-        
-        word.Selection.GoTo(What=wdGoToPage, Which=wdGoToAbsolute, Count=fill_end_page + 1)
-        fill_end_pos = word.Selection.Start
-        
-        # 拷贝
-        if fill_start_pos < fill_end_pos:
-            source_doc.Range(fill_start_pos, fill_end_pos).Select()
-            word.Selection.Copy()
-            
-            # 粘贴到裁剪文档第31页起始位置
-            doc.Range(0, 0).Select()
-            word.Selection.GoTo(What=wdGoToPage, Which=wdGoToAbsolute, Count=31)
-            word.Selection.Paste()
-    finally:
-        source_doc.Close(False)
-
-
-def _clean_header_footer_paragraphs(doc, wdHeaderFooterPrimary=1):
-    """（私有辅助方法）清扫节页眉页脚中由于操作残留的空白空行"""
-    cleaned_count = 0
-    for i in range(1, doc.Sections.Count + 1):
-        section = doc.Sections(i)
-        
-        # 清理页眉
-        header = section.Headers(wdHeaderFooterPrimary)
-        if header.Range.Paragraphs.Count > 1:
-            para_count = header.Range.Paragraphs.Count
-            for j in range(para_count, 1, -1):
-                para = header.Range.Paragraphs(j)
-                if len(para.Range.Text.strip()) == 0:
-                    para.Range.Delete()
-                    cleaned_count += 1
-        
-        # 清理页脚
-        footer = section.Footers(wdHeaderFooterPrimary)
-        if footer.Range.Paragraphs.Count > 1:
-            para_count = footer.Range.Paragraphs.Count
-            for j in range(para_count, 1, -1):
-                para = footer.Range.Paragraphs(j)
-                if len(para.Range.Text.strip()) == 0:
-                    para.Range.Delete()
-                    cleaned_count += 1
-    logger.info(f"共清扫页眉页脚中 {cleaned_count} 个多余空白段落")
-
-
-def _clean_document_breaks(word, doc, wdStory=6):
-    """（私有辅助方法）检查并清理裁剪后文档末尾的多余空白分页符与回车标记"""
-    removed_empty = 0
-    doc_content = doc.Content
-    doc_content.Select()
-    word.Selection.EndKey(Unit=wdStory)
-    
-    while True:
-        word.Selection.EndKey(Unit=wdStory)
-        word.Selection.MoveStart(Unit=5, Count=-1) # 5 = wdCharacter
-        selected_text = word.Selection.Text
-        
-        if selected_text in ['\r', '\n', '\r\n', '\f', '\x0c', ' ', '\t'] or len(selected_text.strip()) == 0:
-            word.Selection.Delete()
-            removed_empty += 1
-            if removed_empty > 100:  # 保护机制防止死循环
-                break
-        else:
-            break
-            
-    if removed_empty > 0:
-        logger.info(f"共清理末尾空白及分页符 {removed_empty} 次")
-
-
 def test_word_com():
     """
     测试Word COM是否正常工作
@@ -313,7 +170,7 @@ def test_word_com():
     
     try:
         # 尝试创建Word应用程序
-        word = win32com.client.Dispatch("Word.Application")
+        word = win32com.client.DispatchEx("Word.Application")
         version = word.Version
         word.Quit()
         return True, f"Word {version} 可用"
@@ -348,12 +205,12 @@ def diagnose_document_pages(docx_path):
     
     try:
         logger.info("启动Word进行诊断...")
-        word = win32com.client.Dispatch("Word.Application")
+        word = win32com.client.DispatchEx("Word.Application")
         word.Visible = False
         word.DisplayAlerts = False
         
         logger.info(f"打开文档: {docx_path}")
-        doc = word.Documents.Open(os.path.abspath(docx_path))
+        doc = word.Documents.Open(os.path.abspath(docx_path), ReadOnly=True, AddToRecentFiles=False)
         
         # 强制重新分页
         doc.Repaginate()
@@ -381,12 +238,27 @@ def diagnose_document_pages(docx_path):
                 'footer_text_length': len(footer.Range.Text)
             })
         
+        page_rows = []
+        for i in range(1, pages+1):
+            start = doc.GoTo(What=1, Which=1, Count=i).Start
+            end = doc.GoTo(What=1, Which=1, Count=i+1).Start if i < pages else doc.Content.End
+            body = doc.Range(start, end)
+            page_rows.append([i, body.ComputeStatistics(1), len(body.Text.strip()),
+                              '' if body.Text.strip() else '无正文文字'])
         # 检查文档末尾内容
         doc_content = doc.Content
         last_100_chars = doc_content.Text[-100:] if len(doc_content.Text) > 100 else doc_content.Text
         
+        mapping = {}
+        for mark in doc.Bookmarks:
+            if mark.Name.startswith('CCDFile'):
+                region = mark.Range
+                mapping[mark.Name] = [doc.Range(region.Start,region.Start).Information(3),
+                                      doc.Range(region.End,region.End).Information(3)]
         result = {
+            'mapping':mapping,
             'pages': pages,
+            'page_rows': page_rows,
             'paragraphs': paragraphs,
             'words': words,
             'sections': sections_count,
@@ -419,7 +291,28 @@ def diagnose_document_pages(docx_path):
             pass
 
 
-def convert_docx_to_pdf(docx_path, pdf_path=None):
+def convert_docx_to_pdf(docx_path, pdf_path=None, preview=False):
+    import tempfile
+    from pathlib import Path
+    target = Path(pdf_path or Path(docx_path).with_suffix('.pdf')).absolute()
+    if target.suffix.lower() != '.pdf' or target.resolve() == Path(docx_path).resolve():
+        raise ValueError('PDF 输出路径无效')
+    with tempfile.TemporaryDirectory(dir=target.parent, prefix='.ccd-',ignore_cleanup_errors=True) as folder:
+        stage = Path(folder) / 'export.pdf'
+        result = _export_pdf(str(docx_path), str(stage), preview)
+        if result['success']:
+            with stage.open('rb') as stream:
+                if stream.read(5) != b'%PDF-':
+                    return dict(success=False, message='PDF 文件头无效')
+                stream.seek(max(0, stage.stat().st_size - 2048))
+                if b'%%EOF' not in stream.read():
+                    return dict(success=False, message='PDF 文件不完整')
+            os.replace(stage, target)
+            result['pdf_path'] = str(target)
+        return result
+
+
+def _export_pdf(docx_path, pdf_path=None, preview=False):
     """
     将 docx 文档转换为 PDF 格式
     
@@ -463,8 +356,8 @@ def convert_docx_to_pdf(docx_path, pdf_path=None):
     com_initialized = False
     
     try:
-        # 在子线程中需要初始化 COM (MTA 模式，避免 Word 占用时弹出无法关闭的 Server Busy 弹窗导致卡死)
-        pythoncom.CoInitializeEx(pythoncom.COINIT_MULTITHREADED)
+        # 在子线程中需要初始化 COM (STA 模式，避免 Word 占用时弹出无法关闭的 Server Busy 弹窗导致卡死)
+        pythoncom.CoInitializeEx(pythoncom.COINIT_APARTMENTTHREADED)
         com_initialized = True
         
         logger.info(f"启动 Word 进行 PDF 转换...")
@@ -473,7 +366,7 @@ def convert_docx_to_pdf(docx_path, pdf_path=None):
         word.DisplayAlerts = False
         
         logger.info(f"打开文档: {docx_path}")
-        doc = word.Documents.Open(docx_path, ReadOnly=True)
+        doc = word.Documents.Open(docx_path, ReadOnly=True, AddToRecentFiles=False)
         
         logger.info(f"导出 PDF: {pdf_path}")
         doc.ExportAsFixedFormat(
@@ -481,6 +374,21 @@ def convert_docx_to_pdf(docx_path, pdf_path=None):
             ExportFormat=17,  # wdExportFormatPDF
         )
         
+        mapping = {}
+        if preview:
+            try:
+                import time
+                deadline = time.monotonic()+4
+                for mark in doc.Bookmarks:
+                    if time.monotonic() > deadline:
+                        break
+                    name = mark.Name
+                    if name.startswith('CCDFile'):
+                        region = mark.Range
+                        mapping[name] = [doc.Range(region.Start,region.Start).Information(3),
+                                         doc.Range(region.End,region.End).Information(3)]
+            except Exception:
+                logger.warning('书签不可用，仍可预览 PDF')
         # ExportAsFixedFormat 后 COM 连接可能断开，Close 失败是正常的
         try:
             doc.Close(False)
@@ -494,6 +402,7 @@ def convert_docx_to_pdf(docx_path, pdf_path=None):
             return {
                 'success': True,
                 'pdf_path': pdf_path,
+                'mapping': mapping,
                 'message': 'PDF 导出成功'
             }
         else:
@@ -506,14 +415,6 @@ def convert_docx_to_pdf(docx_path, pdf_path=None):
         
     except Exception as e:
         logger.error(f"PDF 转换失败: {str(e)}", exc_info=True)
-        # 即使异常，也检查 PDF 是否已经生成
-        if os.path.isfile(pdf_path) and os.path.getsize(pdf_path) > 0:
-            logger.info(f"虽然出现异常，但 PDF 已成功生成: {pdf_path}")
-            return {
-                'success': True,
-                'pdf_path': pdf_path,
-                'message': 'PDF 导出成功（过程中有非致命异常）'
-            }
         return {
             'success': False,
             'pdf_path': None,
@@ -538,38 +439,3 @@ def convert_docx_to_pdf(docx_path, pdf_path=None):
                 pythoncom.CoUninitialize()
             except Exception:
                 pass
-
-
-def check_word_running():
-    """检查后台是否有正在运行的 Word 进程 (winword.exe)"""
-    if sys.platform != 'win32':
-        return False
-    import subprocess
-    try:
-        output_word = subprocess.check_output(
-            'tasklist /FI "IMAGENAME eq winword.exe" /FO CSV /NH',
-            shell=True,
-            stderr=subprocess.DEVNULL,
-            creationflags=0x08000000
-        )
-        return b"winword.exe" in output_word.lower()
-    except Exception:
-        return False
-
-
-def kill_word_process():
-    """强杀后台 Word 进程"""
-    if sys.platform != 'win32':
-        return True
-    import subprocess
-    try:
-        subprocess.check_call(
-            'taskkill /f /im winword.exe', 
-            shell=True, 
-            stdout=subprocess.DEVNULL, 
-            stderr=subprocess.DEVNULL,
-            creationflags=0x08000000
-        )
-        return True
-    except Exception:
-        return False

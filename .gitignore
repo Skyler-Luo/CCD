@@ -215,3 +215,7 @@ __marimo__/
 
 *.docx
 *.pdf
+!build_onefile.spec
+!build_exe.spec
+!build_release.bat
+*.ccd.json

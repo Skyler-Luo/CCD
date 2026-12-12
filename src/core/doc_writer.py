@@ -5,7 +5,7 @@
 """
 from src.core.code_processor import (
     DEFAULT_COMMENT_CHARS, decode_content,
-    get_language_by_extension, filter_lines, strip_comments
+    get_language_by_extension, process_source
 )
 from docx.oxml.ns import qn
 
@@ -113,6 +113,24 @@ class CodeWriter:
             section.header_distance = Cm(header_distance) # 页眉距离页面顶端
             section.footer_distance = Cm(footer_distance) # 页脚距离页面底端
         
+        from docx.enum.style import WD_STYLE_TYPE
+        if not template_path and document is None:
+            self.document.sections[0].page_width = Cm(21)
+            self.document.sections[0].page_height = Cm(29.7)
+        styles = self.document.styles
+        name = "CCD Source"
+        while name in styles:
+            name += " Code"
+        self.code_style = styles.add_style(name, WD_STYLE_TYPE.PARAGRAPH)
+        fmt = self.code_style.paragraph_format
+        fmt.space_before = Pt(space_before)
+        fmt.space_after = Pt(space_after)
+        fmt.line_spacing = Pt(line_spacing)
+        fmt.widow_control = False
+        self.code_style.font.name = font_name
+        self.code_style.font.size = Pt(font_size)
+        self.code_style._element.rPr.rFonts.set(qn('w:eastAsia'), font_name)
+        self.options = None
         self.total_lines = 0
         self.stats = {
             'total_lines': 0,
@@ -404,56 +422,22 @@ class CodeWriter:
     def write_file(self, file):
         """将单个文件内容按行追加到文档中"""
         content = decode_content(file, self.encoding)
+        if self.options and self.options.redact:
+            from .studio import mask
+            content = mask(content)
         language = get_language_by_extension(file)
         
-        # 统计原始行数与各种类型的行数
-        raw_file_lines = content.splitlines()
-        self.stats['raw_lines'] += len(raw_file_lines)
-        
-        if language:
-            stripped = strip_comments(content, language)
-            stripped_lines = stripped.splitlines()
-            
-            # 统计空行
-            file_blank = 0
-            for line in raw_file_lines:
-                if not line.strip():
-                    file_blank += 1
-            self.stats['blank_lines'] += file_blank
-            
-            # 统计代码行和注释行
-            lines_after_comment_removal = len([l for l in stripped_lines if l.strip()])
-            file_comment = len(raw_file_lines) - lines_after_comment_removal - file_blank
-            self.stats['comment_lines'] += file_comment
-            self.stats['code_lines'] += lines_after_comment_removal
+        lines, stats = process_source(content, language, self.skip_blank_lines,
+                                      self.skip_comment_lines, self.command_chars)
+        for key, value in stats.items():
+            self.stats[key] += value
+        if self.options:
+            from .studio import write_lines
+            write_lines(self,file,lines)
         else:
-            for line in raw_file_lines:
-                stripped = line.strip()
-                if not stripped:
-                    self.stats['blank_lines'] += 1
-                elif any(stripped.startswith(ch) for ch in self.command_chars):
-                    self.stats['comment_lines'] += 1
-                else:
-                    self.stats['code_lines'] += 1
-        
-        lines = filter_lines(
-            content, language,
-            self.skip_blank_lines,
-            self.skip_comment_lines,
-            self.command_chars
-        )
-        for line in lines:
-            paragraph = self.document.add_paragraph()
-            paragraph.paragraph_format.space_before = self._Pt(self.space_before)
-            paragraph.paragraph_format.space_after = self._Pt(self.space_after)
-            paragraph.paragraph_format.line_spacing = self._Pt(self.line_spacing)
-            run = paragraph.add_run(line.rstrip())
-            run.font.name = self.font_name
-            run.font.size = self._Pt(self.font_size)
-            # 同时设置东亚字体，避免中文字符回退到默认字体导致混排
-            run._element.rPr.rFonts.set(qn('w:eastAsia'), self.font_name)
-            self.total_lines += 1
-            
+            for line in lines:
+                self.document.add_paragraph(line, style=self.code_style)
+        self.total_lines += len(lines)
         self.stats['total_lines'] = self.total_lines
         return self
     

@@ -25,7 +25,12 @@ def format_file_size(size_bytes):
     else:
         return '{:.1f} GB'.format(size_bytes / (1024 * 1024 * 1024))
 
-class LogViewDialog(QDialog):
+from src.ui.prompts import Messages as QMessageBox, TextInput as QInputDialog
+
+
+from src.ui.prompts import Panel, header as panel_header, search_list, finish
+
+class LogViewDialog(Panel):
     """日志查看对话框"""
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -34,7 +39,7 @@ class LogViewDialog(QDialog):
         self.setWindowFlags(self.windowFlags() & ~Qt.WindowContextHelpButtonHint)
         self.resize(900, 600)
         self.setAttribute(Qt.WA_StyledBackground, True)
-        FluentStyleSheet.DIALOG.apply(self)
+
         set_window_dark_title_bar(self, isDarkTheme(), 0x002B2B2B if isDarkTheme() else 0x00F3F3F3)
         
         layout = QVBoxLayout(self)
@@ -42,8 +47,7 @@ class LogViewDialog(QDialog):
         layout.setSpacing(12)
         
         # 标题
-        header = TitleLabel('日志查看')
-        layout.addWidget(header)
+        panel_header(layout,'运行日志','查看任务进度和错误记录。日志仅保存在本机。','HISTORY')
         
         # 日志类型选择
         type_row = QWidget()
@@ -51,7 +55,7 @@ class LogViewDialog(QDialog):
         type_layout.setContentsMargins(0, 0, 0, 0)
         type_layout.setSpacing(8)
         
-        type_label = CaptionLabel('日志类型:')
+        type_label = CaptionLabel('显示')
         self.log_type_combo = ComboBox()
         self.log_type_combo.addItems(['全部日志', '错误日志'])
         self.log_type_combo.currentTextChanged.connect(self._load_log)
@@ -62,7 +66,7 @@ class LogViewDialog(QDialog):
         # 按钮组
         self.refresh_btn = PushButton('刷新')
         self.open_dir_btn = PushButton('打开目录')
-        self.clear_btn = PushButton('清空')
+        self.clear_btn = PushButton('清空日志')
         type_layout.addWidget(self.refresh_btn)
         type_layout.addWidget(self.open_dir_btn)
         type_layout.addWidget(self.clear_btn)
@@ -72,6 +76,7 @@ class LogViewDialog(QDialog):
         # 日志文本框
         self.log_text = TextEdit()
         self.log_text.setReadOnly(True)
+        self.log_text.setObjectName('codeView')
         self.log_text.setPlaceholderText('暂无日志')
         layout.addWidget(self.log_text)
         
@@ -79,6 +84,7 @@ class LogViewDialog(QDialog):
         self.log_info_label = CaptionLabel('')
         self.log_info_label.setStyleSheet('font-size: 12px;')
         layout.addWidget(self.log_info_label)
+        finish(layout,self,'关闭')
         
         # 绑定事件
         self.refresh_btn.clicked.connect(self._load_log)
@@ -99,25 +105,7 @@ class LogViewDialog(QDialog):
 
     def _show_msg(self, title, text, icon=QMessageBox.Information):
         """公用原生提示框"""
-        w = QMessageBox(self)
-        w.setWindowTitle(title)
-        w.setText(text)
-        w.setIcon(icon)
-        if isDarkTheme():
-            w.setStyleSheet("""
-                QMessageBox { background-color: rgb(32, 32, 32); color: white; }
-                QLabel { color: white; font-family: "Microsoft YaHei"; font-size: 13px; }
-                QPushButton { background-color: rgb(45, 45, 45); color: white; border: 1px solid rgb(60, 60, 60); border-radius: 4px; min-width: 80px; min-height: 28px; }
-                QPushButton:hover { background-color: rgb(60, 60, 60); }
-            """)
-        else:
-            w.setStyleSheet("""
-                QMessageBox { background-color: rgb(243, 243, 243); color: black; }
-                QLabel { color: black; font-family: "Microsoft YaHei"; font-size: 13px; }
-                QPushButton { background-color: white; color: black; border: 1px solid rgb(200, 200, 200); border-radius: 4px; min-width: 80px; min-height: 28px; }
-                QPushButton:hover { background-color: rgb(240, 240, 240); }
-            """)
-        w.exec_()
+        QMessageBox.information(self,title,text)
 
     def _load_log(self):
         """加载日志内容"""
@@ -144,13 +132,13 @@ class LogViewDialog(QDialog):
             else:
                 content = ''.join(lines)
             
-            self.log_text.setText(content)
+            self.log_text.setPlainText(content)
             
             cursor = self.log_text.textCursor()
             cursor.movePosition(cursor.End)
             self.log_text.setTextCursor(cursor)
             
-            self.log_info_label.setText(f'文件: {os.path.basename(log_file)} | 大小: {size_str} | 总行数: {total_lines}')
+            self.log_info_label.setText(f'{os.path.basename(log_file)}    ·    {size_str}    ·    共 {total_lines:,} 行')
             
         except Exception as e:
             self.log_text.setText(f'读取日志失败:\n{str(e)}')
@@ -167,32 +155,7 @@ class LogViewDialog(QDialog):
 
     def _clear_log(self):
         """清空当前日志文件"""
-        w = QMessageBox(self)
-        w.setWindowTitle('确认清空')
-        w.setText('确定要清空当前日志文件吗？此操作不可恢复。')
-        w.setIcon(QMessageBox.Question)
-        
-        if isDarkTheme():
-            w.setStyleSheet("""
-                QMessageBox { background-color: rgb(32, 32, 32); color: white; }
-                QLabel { color: white; font-family: "Microsoft YaHei"; font-size: 13px; }
-                QPushButton { background-color: rgb(45, 45, 45); color: white; border: 1px solid rgb(60, 60, 60); border-radius: 4px; min-width: 80px; min-height: 28px; }
-                QPushButton:hover { background-color: rgb(60, 60, 60); }
-            """)
-        else:
-            w.setStyleSheet("""
-                QMessageBox { background-color: rgb(243, 243, 243); color: black; }
-                QLabel { color: black; font-family: "Microsoft YaHei"; font-size: 13px; }
-                QPushButton { background-color: white; color: black; border: 1px solid rgb(200, 200, 200); border-radius: 4px; min-width: 80px; min-height: 28px; }
-                QPushButton:hover { background-color: rgb(240, 240, 240); }
-            """)
-            
-        yes_btn = w.addButton('确定', QMessageBox.YesRole)
-        cancel_btn = w.addButton('取消', QMessageBox.NoRole)
-        
-        w.exec_()
-        
-        if w.clickedButton() == yes_btn:
+        if QMessageBox.question(self,'清空日志','当前日志将被清空，操作无法撤销。')==QMessageBox.Yes:
             log_file = self._get_current_log_file()
             try:
                 with open(log_file, 'w', encoding='utf-8') as f:

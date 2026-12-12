@@ -11,31 +11,27 @@ from qfluentwidgets import (
 )
 from src.utils.theme_utils import set_window_dark_title_bar
 
-class ExtensionSelectDialog(QDialog):
+from src.ui.prompts import Panel, header as panel_header, search_list, finish
+
+class ExtensionSelectDialog(Panel):
     """文件后缀选择对话框"""
     def __init__(self, exts, selected, parent=None):
         super().__init__(parent)
         self.setWindowTitle('选择文件后缀')
-        self.resize(420, 480)
+        self.resize(500, 570)
         self.setAttribute(Qt.WA_StyledBackground, True)
-        FluentStyleSheet.DIALOG.apply(self)
+
         set_window_dark_title_bar(self, isDarkTheme(), 0x002B2B2B if isDarkTheme() else 0x00F3F3F3)
         self.setWindowFlags((self.windowFlags() | Qt.Window) & ~Qt.WindowContextHelpButtonHint)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 16, 16, 16)
         layout.setSpacing(12)
 
-        header = StrongBodyLabel('可选后缀')
-        header.setStyleSheet('font-size: 13px;')
-        layout.addWidget(header)
-
-        hint = CaptionLabel('请勾选需要提取的后缀')
-        hint.setStyleSheet('font-size: 12px;')
-        layout.addWidget(hint)
-
+        panel_header(layout,'文件后缀','勾选需要收录的文件类型。','CODE')
         self.list_widget = ListWidget()
+        search_list(layout,self.list_widget,'搜索后缀，例如 py')
         self.list_widget.setSelectionMode(QAbstractItemView.NoSelection)
-        self.list_widget.setAlternatingRowColors(True)
+        self.list_widget.setAlternatingRowColors(False)
         for ext in exts:
             item = QListWidgetItem(ext)
             if ext in selected:
@@ -51,7 +47,7 @@ class ExtensionSelectDialog(QDialog):
         action_layout.setContentsMargins(0, 0, 0, 0)
         action_layout.setSpacing(8)
         self.select_all_btn = PushButton('全选')
-        self.clear_btn = PushButton('清空')
+        self.clear_btn = PushButton('取消全选')
         action_layout.addWidget(self.select_all_btn)
         action_layout.addWidget(self.clear_btn)
         action_layout.addStretch(1)

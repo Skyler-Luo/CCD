@@ -1,3 +1,7 @@
+if __name__ == '__main__':
+    import multiprocessing
+    multiprocessing.freeze_support()
+
 import os
 import sys
 import logging
@@ -12,6 +16,7 @@ from src.core.doc_generator import generate_code_doc
 
 
 @click.command(name='ccd')
+@click.option('--project', type=click.Path(exists=True, dir_okay=False), help='使用已保存的 CCD 项目配置')
 @click.option(
     '-t', '--title', default='软件著作权程序鉴别材料生成器V1.0',
     help='软件名称+版本号，默认为软件著作权程序鉴别材料生成器V1.0，此名称用于生成页眉'
@@ -156,7 +161,7 @@ def main(
         pages_60_mode, top_margin, bottom_margin, left_margin, right_margin,
         header_distance, footer_distance, header_font, header_font_size,
         page_number_format,
-        gui, verbose
+        gui, verbose, project
 ):
     if gui:
         from src.ui.ui_main import launch_gui
@@ -170,7 +175,7 @@ def main(
         comment_chars = DEFAULT_COMMENT_CHARS
     if verbose:
         logging.basicConfig(level=logging.DEBUG)
-    generate_code_doc(
+    config = dict(
         title=title,
         indirs=indirs,
         exts=exts,
@@ -201,7 +206,19 @@ def main(
         header_font_size=header_font_size,
         page_number_format=page_number_format
     )
-    return 0
+    try:
+        if project:
+            from src.core.project import load_project
+            config = load_project(project)
+        result = generate_code_doc(**config)
+    except (ValueError, OSError, RuntimeError) as exc:
+        raise click.ClickException(str(exc)) from exc
+    click.echo(f"{result['outfile']} · {result['file_count']} 个文件 · {result['total_lines']['total_lines']} 行")
+    for key in ('warning', 'pdf_warning'):
+        if result.get(key):
+            click.echo(result[key], err=True)
+    if result.get('warning') or result.get('pdf_warning'):
+        raise click.exceptions.Exit(3)
 
 
 if __name__ == '__main__':

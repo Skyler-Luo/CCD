@@ -26,7 +26,7 @@ class Logger:
         utils_dir = os.path.dirname(os.path.abspath(__file__))
         src_dir = os.path.dirname(utils_dir)
         project_dir = os.path.dirname(src_dir)
-        self.log_dir = os.path.join(project_dir, 'logs')
+        self.log_dir = os.path.join(os.getenv('LOCALAPPDATA',os.path.expanduser('~')), 'CCD','logs')
         os.makedirs(self.log_dir, exist_ok=True)
         
         self.log_file = os.path.join(self.log_dir, 'ccd.log')
@@ -77,7 +77,7 @@ class Logger:
             cutoff_time = time.time() - (days * 24 * 3600)
             for filename in os.listdir(self.log_dir):
                 filepath = os.path.join(self.log_dir, filename)
-                if os.path.isfile(filepath) and os.path.getmtime(filepath) < cutoff_time:
+                if filename.startswith(("ccd.log.","ccd_error.log.")) and os.path.isfile(filepath) and os.path.getmtime(filepath) < cutoff_time:
                     os.remove(filepath)
                     self.logger.info(f'清理旧日志: {filename}')
         except Exception as e:

@@ -5,15 +5,15 @@
 """
 import os
 import tempfile
+import shutil
 from os.path import abspath
 
 from src.core.code_processor import (
     DEFAULT_INDIRS, DEFAULT_EXTS, DEFAULT_COMMENT_CHARS,
     DEFAULT_SKIP_DIRS, DEFAULT_SKIP_FILES,
-    normalize_paths, normalize_exts,
-    decode_content, get_language_by_extension, filter_lines
+    normalize_paths, normalize_exts
 )
-from src.core.code_scanner import collect_code_files, count_total_lines
+from src.core.code_scanner import collect_code_files, select_files
 from src.core.doc_writer import CodeWriter
 from src.utils.logger import get_logger
 
@@ -36,7 +36,7 @@ def generate_code_doc(
         export_pdf=False,
         header_title_align='左对齐',
         page_number_position='页眉',
-        page_number_align='右对齐'
+        page_number_align='右对齐', progress=None, cancelled=None, options=None, preview=False
 ):
     """
     生成 docx 源代码文档
@@ -70,6 +70,10 @@ def generate_code_doc(
     Returns:
         dict：包含 file_count、outfile、total_lines，若导出 PDF 则含 pdf_path
     """
+    if line_spacing <= 0 or font_size <= 0 or header_font_size <= 0:
+        raise ValueError('字号和行距必须大于零')
+    if template_path and not os.path.isfile(template_path):
+        raise ValueError('模板文件不存在')
     if not indirs:
         indirs = DEFAULT_INDIRS
     if not exts:
@@ -89,22 +93,19 @@ def generate_code_doc(
     
     files = collect_code_files(indirs, exts, excludes, skip_dir_names, skip_file_names)
     
-    # 如果指定了 selected_files，则只使用选中的文件，并保持其顺序
-    if selected_files is not None:
-        # 创建文件集合用于快速查找
-        available_files_set = set(files)
-        # 按照 selected_files 的顺序，只保留实际存在的文件
-        files = [f for f in selected_files if f in available_files_set]
-    
-    # 统计总行数将由 writer.stats 在写入时同步累加，无需在此单独扫描读取
-    total_lines_info = {
-        'total_lines': 0,
-        'code_lines': 0,
-        'comment_lines': 0,
-        'blank_lines': 0,
-        'raw_lines': 0
-    }
-    
+    files = select_files(files, selected_files)
+    if not files:
+        raise ValueError('没有匹配的源码文件，请检查目录、后缀和选择范围')
+    if not outfile or not outfile.lower().endswith('.docx'):
+        raise ValueError('输出文件必须使用 .docx 后缀')
+    if template_path and os.path.realpath(template_path).casefold() == os.path.realpath(outfile).casefold():
+        raise ValueError('输出路径不能覆盖模板')
+    def update(value, label):
+        if cancelled and cancelled():
+            raise InterruptedError('任务已取消')
+        if progress:
+            progress(value, label)
+
     writer = CodeWriter(
         command_chars=comment_chars,
         font_name=font_name,
@@ -131,113 +132,67 @@ def generate_code_doc(
     )
     writer.write_header(title)
     writer.write_footer()
+    from .studio import Options, configure
+    from .office import run
+    prefs = Options(**(options or {}))
+    configure(writer,prefs,indirs)
     
-    # 60页模式：使用Word COM精确提取前30页和后30页
-    if pages_60_mode:
-        # 先生成完整文档到临时文件
-        logger.info("60页模式已启用，将先生成完整文档，然后使用Word COM提取前30页和后30页")
-        
-        # 创建临时文件
-        temp_fd, temp_path = tempfile.mkstemp(suffix='.docx', prefix='ccd_full_')
-        os.close(temp_fd)
-        
-        try:
-            # 生成完整文档
-            logger.info(f"正在生成完整文档到临时文件: {temp_path}")
-            for file in files:
-                writer.write_file(file)
-            writer.save(temp_path)
-            total_lines_info = writer.stats
-            
-            # 使用Word COM提取60页
-            logger.info("正在使用Word COM提取前30页和后30页...")
-            from src.core.word_com_helper import extract_60_pages, check_word_available
-            
-            # 检查Word是否可用
-            available, error_msg = check_word_available()
-            if not available:
-                logger.warning(f"Word COM不可用: {error_msg}，将使用完整文档")
-                logger.warning("如需使用60页模式，请确保:")
-                logger.warning("1. 在Windows系统上运行")
-                logger.warning("2. 已安装Microsoft Word")
-                logger.warning("3. 已安装pywin32: pip install pywin32")
-                
-                # 将完整文档保存为输出文件
-                import shutil
-                shutil.move(temp_path, outfile)
-                temp_path = None
-                
-                result = {
-                    'file_count': len(files),
-                    'outfile': outfile,
-                    'total_lines': total_lines_info,
-                    'pages_60_mode': False,
-                    'warning': f'60页模式失败: {error_msg}'
-                }
-                if export_pdf:
-                    result = _try_export_pdf(outfile, result)
-                return result
-            
-            # 执行提取
-            result = extract_60_pages(temp_path, outfile)
-            
-            if result['success']:
-                logger.info(f"成功生成60页文档！原文档{result['total_pages']}页，新文档{result['output_pages']}页")
-                gen_result = {
-                    'file_count': len(files),
-                    'outfile': outfile,
-                    'total_lines': total_lines_info,
-                    'pages_60_mode': True,
-                    'original_pages': result['total_pages'],
-                    'output_pages': result['output_pages']
-                }
-                if export_pdf:
-                    gen_result = _try_export_pdf(outfile, gen_result)
-                return gen_result
-            else:
-                logger.error(f"60页模式失败: {result['message']}")
-                # 回退：保存完整文档
-                import shutil
-                shutil.move(temp_path, outfile)
-                temp_path = None
-                
-                fallback_result = {
-                    'file_count': len(files),
-                    'outfile': outfile,
-                    'total_lines': total_lines_info,
-                    'pages_60_mode': False,
-                    'error': result['message']
-                }
-                if export_pdf:
-                    fallback_result = _try_export_pdf(outfile, fallback_result)
-                return fallback_result
-                
-        finally:
-            # 清理临时文件
-            if temp_path and os.path.exists(temp_path):
-                try:
-                    os.remove(temp_path)
-                    logger.info(f"已清理临时文件: {temp_path}")
-                except:
-                    pass
-    else:
-        # 正常模式：写入所有文件
-        for file in files:
+    from pathlib import Path
+    from zipfile import ZipFile
+    target = Path(outfile).absolute()
+    with tempfile.TemporaryDirectory(dir=target.parent, prefix='.ccd-',ignore_cleanup_errors=True) as folder:
+        full = Path(folder) / "full.docx"
+        cropped = Path(folder) / "cropped.docx"
+        for index, file in enumerate(files):
+            update(index * 80 // len(files), f'写入 {index+1}/{len(files)} · {Path(file).name}')
             writer.write_file(file)
-        writer.save(outfile)
-        total_lines_info = writer.stats
-    
-    result = {
-        'file_count': len(files),
-        'outfile': outfile,
-        'total_lines': total_lines_info
-    }
+        if not writer.total_lines:
+            raise ValueError('过滤后没有源码行，已保留原有文档')
+        update(80, '保存文档')
+        writer.save(str(full))
+        result = dict(file_count=len(files), outfile=outfile, total_lines=writer.stats,
+                      pages_60_mode=False, sources=writer.sources)
+        stage = full
+        if pages_60_mode or prefs.ranges:
+            update(85, 'Word 正在分页')
+            from .word_com_helper import extract_60_pages, check_word_available
+            available, reason = check_word_available()
+            if available:
+                try:
+                    working = str(Path(folder)/'word-copy.docx')
+                    info = run('crop',str(full),working,prefs.ranges or '+30,-30',
+                               prefs.original,timeout=min(60,prefs.timeout) if preview else prefs.timeout,cancelled=cancelled)
+                except InterruptedError:
+                    raise
+                except Exception as exc:
+                    info = dict(success=False, message=str(exc))
+                if info['success']:
+                    shutil.copyfile(working,cropped)
+                    stage = cropped
+                    result.update(pages_60_mode=True, original_pages=info['total_pages'],
+                                  output_pages=info['output_pages'])
+                else:
+                    reason = info.get('message') or '页数校验失败'
+            if stage == full:
+                if prefs.ranges:
+                    raise RuntimeError(reason or '自定义页码提取失败')
+                result['warning'] = reason or 'Word 分页失败'
+        update(89, '检查文档结构')
+        with ZipFile(stage) as archive:
+            if 'word/document.xml' not in archive.namelist() or archive.testzip():
+                raise ValueError('文档结构不完整')
+        update(90 if preview else 95, '正在准备预览' if preview else '正在保存文档')
+        # Publish before opening the file in Word. Never move an open Word file.
+        os.replace(stage, target)
     if export_pdf:
-        result = _try_export_pdf(outfile, result)
+        if preview:
+            update(92,'正在生成分页预览，可随时取消')
+        result = _try_export_pdf(outfile, result, min(prefs.timeout,60) if preview else prefs.timeout,
+                                 cancelled if preview else None,preview)
     return result
 
 
-def _try_export_pdf(docx_path, result_dict):
+def _try_export_pdf(docx_path, result_dict, timeout, cancelled, preview):
     """
     尝试将 docx 导出为 PDF，将结果合并到 result_dict 中。
     失败时记录警告而非抛出异常。
@@ -252,7 +207,9 @@ def _try_export_pdf(docx_path, result_dict):
             return result_dict
         
         logger.info(f"正在导出 PDF...")
-        pdf_result = convert_docx_to_pdf(docx_path)
+        from .office import run
+        pdf_result = run('pdf',docx_path,None,preview,timeout=timeout,cancelled=cancelled)
+        result_dict['mapping'] = pdf_result.get('mapping',{})
         
         if pdf_result['success']:
             logger.info(f"PDF 导出成功: {pdf_result['pdf_path']}")
@@ -260,6 +217,8 @@ def _try_export_pdf(docx_path, result_dict):
         else:
             logger.warning(f"PDF 导出失败: {pdf_result['message']}")
             result_dict['pdf_warning'] = pdf_result['message']
+    except InterruptedError:
+        raise
     except Exception as e:
         logger.warning(f"PDF 导出异常: {str(e)}")
         result_dict['pdf_warning'] = f'PDF 导出异常: {str(e)}'

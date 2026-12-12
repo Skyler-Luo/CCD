@@ -7,13 +7,14 @@ import os
 from PyQt5.QtCore import QThread, pyqtSignal
 
 from src.core.code_processor import normalize_paths, DEFAULT_SKIP_DIRS, DEFAULT_SKIP_FILES
-from src.core.code_scanner import collect_code_files, collect_all_file_extensions, count_total_lines
+from src.core.code_scanner import collect_code_files, collect_all_file_extensions
 from src.core.doc_generator import generate_code_doc
 from src.utils.logger import get_logger
 
 
 class GenerateWorker(QThread):
     """文档生成/扫描/统计后台任务"""
+    progress = pyqtSignal(int, str)
     finished = pyqtSignal(object)
     failed = pyqtSignal(str)
 
@@ -23,73 +24,74 @@ class GenerateWorker(QThread):
         self.mode = mode
         self.logger = get_logger('Worker')
 
+    def update(self, value, message):
+        if self.isInterruptionRequested():
+            raise InterruptedError('任务已取消')
+        self.progress.emit(value, message)
+
+    def generate(self, config):
+        return generate_code_doc(**config, preview=self.mode=='preview', progress=self.progress.emit,
+                                 cancelled=self.isInterruptionRequested)
+
     def run(self):
+        from src.core.project import review
+        from src.core.code_scanner import select_files
         try:
-            self.logger.info(f'Worker启动: mode={self.mode}')
-            
-            if self.mode == 'scan':
-                indirs = [os.path.abspath(indir) for indir in self.config['indirs']]
-                excludes = normalize_paths(self.config['excludes'])
-                outfile = self.config.get('outfile')
-                if outfile:
-                    excludes = normalize_paths(excludes + [outfile])
-                files = collect_code_files(
-                    indirs,
-                    self.config['exts'],
-                    excludes,
-                    DEFAULT_SKIP_DIRS,
-                    DEFAULT_SKIP_FILES
-                )
-                self.logger.info(f'扫描完成: 找到 {len(files)} 个文件')
-                self.finished.emit({
-                    'mode': 'scan',
-                    'file_count': len(files),
-                    'files': files
-                })
-            elif self.mode == 'count':
-                # 统计代码行数
-                indirs = [os.path.abspath(indir) for indir in self.config['indirs']]
-                excludes = normalize_paths(self.config['excludes'])
-                outfile = self.config.get('outfile')
-                if outfile:
-                    excludes = normalize_paths(excludes + [outfile])
-                files = collect_code_files(
-                    indirs,
-                    self.config['exts'],
-                    excludes,
-                    DEFAULT_SKIP_DIRS,
-                    DEFAULT_SKIP_FILES
-                )
-                # 如果指定了选中的文件，只统计选中的
-                if self.config.get('selected_files') is not None:
-                    files = [f for f in files if f in self.config['selected_files']]
-                
-                stats = count_total_lines(
-                    files,
-                    self.config['skip_blank_lines'],
-                    self.config['skip_comment_lines'],
-                    self.config['comment_chars'],
-                    self.config['encoding']
-                )
-                self.logger.info(f'统计完成: {len(files)} 个文件, {stats["total_lines"]} 行')
-                self.finished.emit({
-                    'mode': 'count',
-                    'file_count': len(files),
-                    'stats': stats
-                })
-            else:
-                self.logger.info(f'开始生成文档: {self.config["outfile"]}')
-                result = generate_code_doc(**self.config)
-                result['mode'] = 'generate'
-                if result.get('warning') or result.get('error'):
-                    self.logger.warning(f'文档已生成但部分功能失败: {result.get("warning") or result.get("error")}')
+            self.update(0, '正在读取项目')
+            c = self.config
+            if self.mode == 'inspect':
+                from src.core.word_com_helper import diagnose_document_pages, check_word_available
+                available, reason = check_word_available()
+                if not available:
+                    raise RuntimeError(reason)
+                from src.core.office import run
+                result = run('inspect',c['outfile'],timeout=c.get('options',{}).get('timeout',180),
+                             cancelled=self.isInterruptionRequested)
+                if result.get('error'):
+                    raise RuntimeError(result['error'])
+                result['mode'] = 'inspect'
+            elif self.mode == 'tree':
+                from src.core.studio import index
+                files = collect_code_files(c['indirs'],c['exts'],normalize_paths(c['excludes']+[c['outfile']]),
+                                           DEFAULT_SKIP_DIRS,DEFAULT_SKIP_FILES)
+                entries = {}
+                for i,file in enumerate(files):
+                    self.update(i*90//len(files),os.path.basename(file))
+                    entries[file] = index(file,c)
+                result = dict(mode='tree',entries=entries)
+            elif self.mode == 'batch':
+                messages = []
+                for index, item in enumerate(c):
+                    self.update(0, f'项目 {index+1}/{len(c)}')
+                    try:
+                        r = self.generate(item)
+                        state = ' / '.join(filter(None, (r.get('warning'),r.get('pdf_warning')))) or '完成'
+                    except InterruptedError:
+                        raise
+                    except Exception as exc:
+                        state = str(exc)
+                    messages.append(item['outfile'] + ' · ' + state)
+                result = dict(mode='batch', messages=messages)
+            elif self.mode in ('scan','count'):
+                files = collect_code_files(c['indirs'], c['exts'],
+                    normalize_paths(c['excludes']+[c['outfile']]), DEFAULT_SKIP_DIRS, DEFAULT_SKIP_FILES)
+                self.update(5, '扫描完成')
+                if self.mode == 'scan':
+                    result = dict(mode='scan', files=files, file_count=len(files))
                 else:
-                    self.logger.info(f'文档生成成功: {result["file_count"]} 个文件, {result["total_lines"]["total_lines"]} 行')
-                self.finished.emit(result)
+                    files = select_files(files, c['selected_files'])
+                    if not files:
+                        raise ValueError('没有可检查的文件')
+                    result = review(files, c, self.update)
+            else:
+                result = self.generate(c)
+                result['mode'] = self.mode
+            self.finished.emit(result)
+        except InterruptedError:
+            self.failed.emit("任务已取消")
         except Exception as exc:
-            error_msg = str(exc)
-            self.logger.exception(f'Worker执行失败: {error_msg}')
-            self.failed.emit(error_msg)
+            self.logger.exception("任务未完成 %s", self.mode)
+            self.failed.emit(str(exc))
 
 
 class ExtensionScanWorker(QThread):

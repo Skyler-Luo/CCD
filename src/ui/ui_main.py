@@ -23,10 +23,14 @@ from qfluentwidgets import (
 )
 
 from src.core.code_processor import (
-    normalize_items, normalize_exts, normalize_paths, read_gitignore_excludes,
+    path_lines, normalize_items, normalize_exts, normalize_paths, read_gitignore_excludes,
     DEFAULT_SKIP_DIRS, DEFAULT_SKIP_FILES, LANGUAGE_BY_EXT
 )
-from src.core.word_com_helper import check_word_running, kill_word_process
+from .workspace import Workspace
+from .studio import Studio
+from src.core.studio import Options, asdict
+import tempfile
+from datetime import datetime
 from src.ui.ui_tasks import GenerateWorker, ExtensionScanWorker
 from src.ui.ui_layout import GeneratorWindowUI
 from src.ui.dialogs import (
@@ -36,7 +40,12 @@ from src.ui.dialogs import (
 from src.utils.logger import get_logger
 from src.utils.theme_utils import set_window_dark_title_bar
 
-class GeneratorWindow(QMainWindow):
+from qframelesswindow import FramelessMainWindow
+
+from src.ui.prompts import Messages as QMessageBox, TextInput as QInputDialog
+
+
+class GeneratorWindow(Studio, Workspace, FramelessMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle('软著源代码文档生成器')
@@ -46,30 +55,7 @@ class GeneratorWindow(QMainWindow):
         project_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
         icon_path = os.path.join(project_root, 'assets', 'logo.ico')
         if os.path.exists(icon_path):
-            from PyQt5.QtGui import QPixmap, QPainter, QPainterPath
-            pixmap = QPixmap(icon_path)
-            if not pixmap.isNull():
-                size = min(pixmap.width(), pixmap.height())
-                # 创建一个支持透明通道的目标图像
-                circular_pixmap = QPixmap(size, size)
-                circular_pixmap.fill(Qt.transparent)
-                
-                # 绘制圆形裁剪后的图像
-                painter = QPainter(circular_pixmap)
-                painter.setRenderHint(QPainter.Antialiasing)
-                
-                # 边缘收缩 2%，切除外围的白色边缘
-                margin = max(2, int(size * 0.02))
-                path = QPainterPath()
-                path.addEllipse(margin, margin, size - 2 * margin, size - 2 * margin)
-                
-                painter.setClipPath(path)
-                painter.drawPixmap(0, 0, pixmap)
-                painter.end()
-                
-                self.setWindowIcon(QIcon(circular_pixmap))
-            else:
-                self.setWindowIcon(QIcon(icon_path))
+            self.setWindowIcon(QIcon(icon_path))
         self.worker = None
         self.ext_worker = None
         self.pending_ext_scan = False
@@ -92,12 +78,17 @@ class GeneratorWindow(QMainWindow):
         
         # 装配 UI 布局
         self.ui = GeneratorWindowUI()
+        self.options = Options()
         self.ui.setup_ui(self)
-        
         setTheme(Theme.AUTO)
+        self.setup_workspace()
+        from .prompts import DialogStyle
+        self.dialog_style = DialogStyle(self)
+        QApplication.instance().installEventFilter(self.dialog_style)
+        self.setup_studio()
         self.apply_theme_stylesheet()
+        self._update_summary()
 
-    
     def _on_page_number_format_changed(self, text):
         """当页码格式改变时显示/隐藏自定义输入框"""
         if text == '自定义...':
@@ -162,7 +153,7 @@ class GeneratorWindow(QMainWindow):
             self._append_line(self.excludes_edit, file_path)
 
     def load_gitignore_excludes(self):
-        indirs = normalize_items(self.indirs_edit.toPlainText())
+        indirs = path_lines(self.indirs_edit.toPlainText())
         if not indirs:
             self._notify('warning', '未选择源码目录', '请先添加源码目录')
             return
@@ -223,7 +214,7 @@ class GeneratorWindow(QMainWindow):
 
     def _append_lines(self, widget, lines):
         """追加多行文本到widget（格式化为本地路径格式并去重）"""
-        current = [os.path.normpath(item.strip()) for item in normalize_items(widget.toPlainText()) if item.strip()]
+        current = [os.path.normpath(item.strip()) for item in path_lines(widget.toPlainText()) if item.strip()]
         norm_lines = [os.path.normpath(item.strip()) for item in lines if item.strip()]
         
         merged = []
@@ -233,10 +224,10 @@ class GeneratorWindow(QMainWindow):
         widget.setText('\n'.join(merged))
 
     def build_config(self):
-        indirs = normalize_items(self.indirs_edit.toPlainText())
+        indirs = path_lines(self.indirs_edit.toPlainText())
         exts = normalize_exts(normalize_items(self.exts_edit.text()))
         comment_chars = normalize_items(self.comment_chars_edit.text())
-        excludes = normalize_items(self.excludes_edit.toPlainText())
+        excludes = path_lines(self.excludes_edit.toPlainText())
         title = self.title_edit.text().strip() or '软件著作权程序鉴别材料生成器V1.0'
         outfile = self.outfile_edit.text().strip() or os.path.abspath('code.docx')
         if not outfile.lower().endswith('.docx'):
@@ -252,6 +243,7 @@ class GeneratorWindow(QMainWindow):
             page_number_format = self.custom_page_number_edit.text().strip() or '{page}'
         
         return {
+            'options': asdict(self.options),
             'title': title,
             'indirs': indirs,
             'exts': exts,
@@ -307,13 +299,13 @@ class GeneratorWindow(QMainWindow):
         self.available_exts = exts
         if self.pending_ext_scan:
             self.pending_ext_scan = False
-            self.start_extension_scan()
+            self.ext_scan_timer.start(80)
 
     def handle_extension_scan_failed(self, message):
         self._notify('warning', '后缀扫描失败', message)
         if self.pending_ext_scan:
             self.pending_ext_scan = False
-            self.start_extension_scan()
+            self.ext_scan_timer.start(80)
 
     def open_extension_dialog(self):
         if not self.available_exts:
@@ -367,6 +359,7 @@ class GeneratorWindow(QMainWindow):
         
         # 创建对话框并传递过滤配置
         config_dict = {
+            'redact': self.options.redact,
             'skip_blank_lines': skip_blank_lines,
             'skip_comment_lines': skip_comment_lines,
             'comment_chars': comment_chars,
@@ -382,6 +375,7 @@ class GeneratorWindow(QMainWindow):
         if dialog.exec_() == QDialog.Accepted:
             self.selected_files = dialog.get_selected()
             self.file_selection_explicit = True
+            self.invalidate()
             # 保存文件顺序
             self.file_order = dialog.get_all_ordered()
             self._notify('success', '文件选择完成', f'已选择 {len(self.selected_files)} 个文件')
@@ -413,7 +407,7 @@ class GeneratorWindow(QMainWindow):
             '上次扫描：{} 个文件'.format(self.last_scan_count)
         ]
         
-        if self.selected_files:
+        if self.file_selection_explicit or self.selected_files:
             summary.append('已选文件：{} 个'.format(len(self.selected_files)))
         
         if self.last_stats:
@@ -423,13 +417,21 @@ class GeneratorWindow(QMainWindow):
             summary.append('空行数：{} 行'.format(self.last_stats.get('blank_lines', 0)))
             summary.append('过滤后行数：{} 行'.format(self.last_stats.get('total_lines', 0)))
         
-        if config['pages_60_mode']:
+        if self.options.redact:
+            summary.append('输出副本脱敏已启用')
+        if self.options.ranges:
+            summary.append('自定义页码：'+self.options.ranges)
+        elif config['pages_60_mode']:
             summary.append('60页模式：已启用')
         
         self.summary_body.setText('\n'.join(summary))
+        if hasattr(self,'paper'):
+            self.paper.update()
+            self.paper.schedule()
+            self.metrics.setText(f'{len(self.selected_files)} 个文件    ·    {(self.last_stats or {}).get("total_lines",0):,} 行')
 
     def eventFilter(self, obj, event):
-        if obj in (self.indirs_edit, self.excludes_edit):
+        if hasattr(self,'excludes_edit') and event.type() in (QEvent.DragEnter,QEvent.DragMove,QEvent.Drop) and obj in (self.indirs_edit, self.excludes_edit,getattr(self,'drop_zone',None),self.indirs_edit.viewport(),self.excludes_edit.viewport()):
             if event.type() == QEvent.DragEnter:
                 if event.mimeData().hasUrls():
                     event.acceptProposedAction()
@@ -445,18 +447,12 @@ class GeneratorWindow(QMainWindow):
                     if path:
                         paths.append(path)
                 if paths:
-                    self._append_lines(obj, paths)
+                    target = self.excludes_edit if obj in (self.excludes_edit,self.excludes_edit.viewport()) else self.indirs_edit
+                    self._append_lines(target, paths)
                     self._update_summary()
                     event.accept()
                     return True
 
-        if event.type() == QEvent.Wheel and hasattr(self, 'scroll_area'):
-            bar = self.scroll_area.verticalScrollBar()
-            if bar:
-                delta = event.angleDelta().y()
-                if delta:
-                    bar.setValue(bar.value() - delta)
-                    return True
         return super().eventFilter(obj, event)
 
     def closeEvent(self, event):
@@ -466,62 +462,17 @@ class GeneratorWindow(QMainWindow):
             self._notify('warning', '任务仍在运行', '请等待后台任务完成后再关闭窗口，避免输出文件损坏。')
             event.ignore()
             return
+        if not self.can_leave():
+            event.ignore()
+            return
+        self.settings.setValue('geometry',self.saveGeometry())
+        self.draft.unlink(missing_ok=True)
+        for folder in self.preview_dirs:
+            try:
+                folder.cleanup()
+            except OSError:
+                pass
         event.accept()
-
-    def _check_word_conflict(self, config):
-        """（私有辅助方法）检查并处理 Word 进程冲突"""
-        # 仅在启用 60 页模式或导出 PDF 时需要 Word COM
-        if not (config.get('pages_60_mode') or config.get('export_pdf')):
-            return True
-
-        # 仅检查 winword.exe 是否运行
-        word_running = check_word_running()
-
-        if word_running:
-            w = QMessageBox(self)
-            w.setWindowTitle('检测到 Word 正在运行')
-            w.setText('系统检测到后台/前台有正在运行的 Word 进程。\n'
-                      '由于 60 页模式及 PDF 导出依赖 Word COM 自动化，此时运行可能会产生独占访问冲突并导致失败。\n\n'
-                      '建议您先保存当前所有 Word 文档。\n'
-                      ' - 点击【强杀进程】将自动终止后台 Word 进程并继续生成。\n'
-                      ' - 点击【取消生成】以退出，建议您保存文件并手动关闭后重试。')
-            w.setIcon(QMessageBox.Warning)
-            
-            # 适配暗黑/浅色模式的样式，保持与 Fluent 风格大体一致
-            if isDarkTheme():
-                w.setStyleSheet("""
-                    QMessageBox { background-color: rgb(32, 32, 32); color: white; }
-                    QLabel { color: white; font-family: "Microsoft YaHei"; font-size: 13px; }
-                    QPushButton { background-color: rgb(45, 45, 45); color: white; border: 1px solid rgb(60, 60, 60); border-radius: 4px; min-width: 80px; min-height: 28px; font-family: "Microsoft YaHei"; }
-                    QPushButton:hover { background-color: rgb(60, 60, 60); }
-                    QPushButton:pressed { background-color: rgb(35, 35, 35); }
-                """)
-            else:
-                w.setStyleSheet("""
-                    QMessageBox { background-color: rgb(243, 243, 243); color: black; }
-                    QLabel { color: black; font-family: "Microsoft YaHei"; font-size: 13px; }
-                    QPushButton { background-color: white; color: black; border: 1px solid rgb(200, 200, 200); border-radius: 4px; min-width: 80px; min-height: 28px; font-family: "Microsoft YaHei"; }
-                    QPushButton:hover { background-color: rgb(240, 240, 240); }
-                    QPushButton:pressed { background-color: rgb(220, 220, 220); }
-                """)
-                
-            yes_btn = w.addButton('强杀进程', QMessageBox.YesRole)
-            cancel_btn = w.addButton('取消生成', QMessageBox.NoRole)
-            
-            w.exec_()
-            
-            if w.clickedButton() == yes_btn:
-                killed_ok = kill_word_process()
-                
-                if killed_ok:
-                    self._notify('success', '清理完成', '已终止所有后台 Word 进程')
-                    return True
-                else:
-                    self._notify('warning', '清理失败', 'Word 进程无法自动终止。为避免软件卡死，请手动关闭后重试。')
-                    return False  # 强杀失败则不允许继续，防止卡死
-            else:
-                return False  # 取消生成
-        return True
 
     def start_worker(self, mode):
         if self.worker and self.worker.isRunning():
@@ -536,14 +487,31 @@ class GeneratorWindow(QMainWindow):
             self._notify('warning', '未选择后缀', '请点击“选择”添加文件后缀')
             return
         
-        # Word 进程冲突前置检查
-        if mode == 'generate':
-            if not self._check_word_conflict(config):
-                self._notify('info', '已取消', '已取消文档生成')
+        if mode in ('generate','preview') and config['options']['redact']:
+            if QMessageBox.question(self,'确认脱敏','替换输出副本中的疑似密码、私钥和连接凭据？请复核输出内容。')!=QMessageBox.Yes:
                 return
+        if mode == 'generate':
+            targets = [config['outfile']]
+            if config['export_pdf']:
+                targets.append(os.path.splitext(config['outfile'])[0]+'.pdf')
+            existing = [path for path in targets if os.path.exists(path)]
+            if existing and QMessageBox.question(self, '确认覆盖', '继续生成将替换以下文件：\n'+'\n'.join(existing),
+                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+                return
+        if mode == 'preview':
+            folder = tempfile.TemporaryDirectory(prefix='ccd-preview-', ignore_cleanup_errors=True)
+            self.preview_dirs.append(folder)
+            config['outfile'] = os.path.join(folder.name,'preview.docx')
+            config['export_pdf'] = True
+        self.launch_task(config, mode)
 
+    def launch_task(self, config, mode):
         self.set_buttons_enabled(False)
-        if mode == 'scan':
+        if mode in ('preview','inspect','tree','batch'):
+            title = {'preview':'正在准备预览','inspect':'正在检查分页','tree':'正在整理源码目录','batch':'正在批量生成'}[mode]
+            self.status_label.setText(title)
+            self.summary_title.setText(title)
+        elif mode == 'scan':
             self.status_label.setText('正在扫描文件，请稍候...')
             self.summary_title.setText('正在扫描文件')
         elif mode == 'count':
@@ -555,19 +523,77 @@ class GeneratorWindow(QMainWindow):
         self.worker = GenerateWorker(config, mode)
         self.worker.finished.connect(self.handle_finished)
         self.worker.failed.connect(self.handle_failed)
+        self.worker.progress.connect(self.show_progress)
         self.worker.start()
+
+    def show_progress(self, value, message):
+        self.progress.setValue(value)
+        if not self.worker.isInterruptionRequested():
+            self.status_label.setText(message)
+        self.cancel_btn.setEnabled(value < 95 and not self.worker.isInterruptionRequested())
 
     def handle_finished(self, result):
         self.set_buttons_enabled(True)
         mode = result.get('mode')
+        if mode == 'tree':
+            self.paper.source = None
+            from .explorer import Explorer
+            self.available_files = list(result['entries'])
+            if not self.file_selection_explicit:
+                self.selected_files = self.available_files[:]
+            self.last_scan_count = len(self.available_files)
+            self.status_label.setText(f'目录扫描完成 · {self.last_scan_count} 个文件')
+            self.summary_title.setText('源码目录')
+            dialog = Explorer(self,result['entries'])
+            if dialog.exec_()==QDialog.Accepted:
+                self.selected_files = list(dialog.snapshot())
+                self.file_selection_explicit = True
+                self.invalidate()
+            self._update_summary()
+            return
+        if mode == 'inspect':
+            self.status_label.setText(f"Word 分页完成 · {result['pages']} 页")
+            self.summary_title.setText('分页检查完成')
+            self.show_report(result['page_rows'], pages=True)
+            return
+        if mode == 'batch':
+            self.status_label.setText('批量任务结束')
+            self.summary_title.setText('批量结果')
+            QMessageBox.information(self,'批量结果','\n'.join(result['messages']))
+            return
+        if mode == 'preview':
+            self.status_label.setText('临时预览已生成')
+            self.summary_title.setText('文档预览')
+            if result.get('warning'):
+                self._notify('warning','已保留完整文档',result['warning'])
+            if result.get('pdf_path'):
+                from .explorer import preview
+                try:
+                    preview(self,result)
+                except Exception as exc:
+                    self._notify('warning','内嵌预览失败',str(exc))
+                    self.open_document(result['pdf_path'])
+            else:
+                from .prompts import preview_fallback
+                self.status_label.setText('分页预览不可用，已保留临时文档')
+                preview_fallback(self,result)
+            return
         
         if mode == 'scan':
+            self.paper.source = None
             self.last_scan_count = result.get('file_count', 0)
             self.available_files = result.get('files', [])
-            if not self.selected_files:
+            if not self.file_selection_explicit:
                 self.selected_files = self.available_files[:]
-            if not self.file_order:
-                self.file_order = self.available_files[:]
+            else:
+                lookup = {os.path.normcase(f):f for f in self.available_files}
+                kept = [lookup[os.path.normcase(f)] for f in self.selected_files if os.path.normcase(f) in lookup]
+                if len(kept) != len(self.selected_files):
+                    self._notify('warning','文件范围变化','部分文件已失效，请重新确认选择')
+                self.selected_files = kept
+            self.file_order = self.available_files[:]
+            self.last_stats = None
+            self.refresh_estimate()
             self._update_summary()
             self.status_label.setText('扫描完成，共找到 {} 个文件'.format(self.last_scan_count))
             self.summary_title.setText('扫描完成')
@@ -577,13 +603,14 @@ class GeneratorWindow(QMainWindow):
         if mode == 'count':
             stats = result.get('stats', {})
             self.last_stats = stats
+            self.refresh_estimate()
             self._update_summary()
             content_text = '代码：{} 行，注释：{} 行，空行：{} 行'.format(
                 stats.get('code_lines', 0), stats.get('comment_lines', 0), stats.get('blank_lines', 0)
             )
             self.status_label.setText('统计完成，' + content_text)
             self.summary_title.setText('统计完成')
-            self._notify('success', '统计完成', content_text)
+            self.show_report(result['rows'])
             return
         
         # generate 模式
@@ -594,11 +621,18 @@ class GeneratorWindow(QMainWindow):
         else:
             total_lines = total_lines_info
         
+        self._update_summary()
+        self.refresh_estimate()
+        entry = datetime.now().strftime('%Y-%m-%d %H:%M')+'  |  '+os.path.abspath(result['outfile'])
+        self.history = [entry]+self.history[:19]
+        self.settings.setValue('history', self.history)
+        if result.get('output_pages'):
+            self.summary_body.setText(self.summary_body.text()+f"\n实际页数：{result['original_pages']} → {result['output_pages']}")
         # 检查 PDF 导出结果
         pdf_path = result.get('pdf_path')
         pdf_warning = result.get('pdf_warning')
         generation_warning = result.get('warning') or result.get('error')
-        if generation_warning:
+        if generation_warning or pdf_warning:
             self.status_label.setText('文档已生成，但所选功能未完成')
             self.summary_title.setText('生成未完全成功')
         else:
@@ -617,20 +651,37 @@ class GeneratorWindow(QMainWindow):
             self._notify('warning', '文档已生成，PDF导出失败', pdf_warning)
         else:
             self._notify('success', '生成完成', '输出文件：{}'.format(result.get('outfile', '')))
+        if self.settings.value('openAfter',False,type=bool):
+            self.open_document(result['outfile'])
         self._update_open_output_enabled()
 
     def handle_failed(self, message):
         self.set_buttons_enabled(True)
-        self.status_label.setText('失败：{}'.format(message))
-        self.summary_title.setText('任务失败')
-        self._notify('error', '生成失败', message)
-        # 显示错误弹窗
-        w = MessageBox('操作失败', f'任务执行失败:\n\n{message}', self)
-        w.exec_()
-        w.hide()
-        w.close()
+        if message == '任务已取消':
+            self.status_label.setText(message)
+            self.summary_title.setText(message)
+            return
+        from .prompts import failure
+        mode = self.worker.mode if self.worker else ''
+        self.status_label.setText('任务未完成，详情已写入日志')
+        self.summary_title.setText('任务未完成')
+        failure(self,mode,message)
 
     def set_buttons_enabled(self, enabled):
+        self.inspector.setEnabled(enabled)
+        self.scroll_area.setEnabled(enabled)
+        if hasattr(self,"rail"):
+            self.rail.setEnabled(enabled)
+            self.pages.setEnabled(enabled)
+            self.topbar.setEnabled(enabled)
+        self.pages_60_check.setEnabled(enabled)
+        self.export_pdf_check.setEnabled(enabled)
+        for button in self.extra_buttons:
+            button.setEnabled(enabled)
+        self.cancel_btn.setVisible(not enabled)
+        self.cancel_btn.setEnabled(True)
+        self.progress.setValue(0)
+        self.progress.setVisible(not enabled)
         self.scan_btn.setEnabled(enabled)
         self.generate_btn.setEnabled(enabled)
         self.select_files_btn.setEnabled(enabled)
@@ -682,12 +733,12 @@ class GeneratorWindow(QMainWindow):
         for exclude in config['excludes']:
             if not os.path.exists(exclude):
                 return False, '排除路径不存在：{}'.format(exclude)
-        if mode == 'generate':
+        if mode in ('generate','preview'):
             if config.get('selected_files') == []:
                 return False, '当前没有选中的源码文件，请重新选择文件'
             outfile = config['outfile']
             output_dir = os.path.dirname(outfile) if outfile else ''
-            if output_dir and not os.path.isdir(output_dir):
+            if mode != 'preview' and output_dir and not os.path.isdir(output_dir):
                 return False, '输出目录不存在：{}'.format(output_dir)
             if config['template_path'] and not os.path.isfile(config['template_path']):
                 return False, '模板文件不存在：{}'.format(config['template_path'])
@@ -708,12 +759,16 @@ class GeneratorWindow(QMainWindow):
     def apply_theme_stylesheet(self):
         """根据主题动态更新主窗口背景样式"""
         is_dark = isDarkTheme()
-        bg_color = "rgb(32, 32, 32)" if is_dark else "rgb(243, 243, 243)"
+        bg_color = "rgb(24, 29, 36)" if is_dark else "rgb(239, 244, 249)"
         # 同时作用于主窗口和中央包裹容器，确保背景色深度一致
-        self.setStyleSheet(f"GeneratorWindow, #centralWrapper {{ background-color: {bg_color}; }}")
+        if not hasattr(self,"rail"):
+            self.setStyleSheet(f"GeneratorWindow, #centralWrapper {{ background-color: {bg_color}; }}")
         
         # 动态设置操作系统窗口标题栏样式（暗黑模式 / 浅色模式）
         set_window_dark_title_bar(self, is_dark)
+        if hasattr(self,"rail"):
+            from .shell import colors
+            colors(self,is_dark)
         
         # 确保滚动区域及其内部容器背景透明且能够重绘，防止 QSS 重置导致左侧卡片区保留白色底色
         if hasattr(self, 'scroll_area') and self.scroll_area:
@@ -734,6 +789,8 @@ class GeneratorWindow(QMainWindow):
 
 def launch_gui():
     """启动GUI应用"""
+    QApplication.setAttribute(Qt.AA_EnableHighDpiScaling)
+    QApplication.setAttribute(Qt.AA_UseHighDpiPixmaps)
     app = QApplication(sys.argv)
     
     # 设置全局字体以保持默认与浅/深色模式下的字体表现一致

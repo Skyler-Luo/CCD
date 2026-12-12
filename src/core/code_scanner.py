@@ -4,6 +4,7 @@
 负责扫描目录并查找符合条件的代码文件
 """
 import logging
+from functools import lru_cache
 import os
 from os.path import abspath
 try:
@@ -13,10 +14,20 @@ except ImportError:
 
 from src.core.code_processor import (
     is_binary_file, decode_content, get_language_by_extension,
-    strip_comments, filter_lines
+    process_source
 )
 
 logger = logging.getLogger(__name__)
+
+
+@lru_cache(maxsize=8192)
+def _binary(path,mtime,size):
+    return is_binary_file(path)
+
+
+def binary(path):
+    st = os.stat(path)
+    return _binary(path,st.st_mtime_ns,st.st_size)
 
 
 class CodeFinder:
@@ -52,7 +63,7 @@ class CodeFinder:
             return False
         excludes = excludes if isinstance(excludes, list) else [excludes]
         for exclude in excludes:
-            if file == exclude or file.startswith(exclude + os.sep):
+            if os.path.normcase(file) == os.path.normcase(exclude) or os.path.normcase(file).startswith(os.path.normcase(os.path.join(exclude, ""))):
                 return True
         return False
 
@@ -68,48 +79,49 @@ class CodeFinder:
             代码文件列表（绝对路径）
         """
         files = []
-        for entry in scandir(indir):
-            entry_name = entry.name
-            entry_path = abspath(entry.path)
-            if self.is_hidden_file(entry_name):
+        for root, dirs, names in os.walk(indir, onerror=_raise_error):
+            if self.should_be_excluded(root, excludes):
+                dirs.clear()
                 continue
-            if entry.is_dir() and entry_name in self.skip_dir_names:
-                continue
-            if entry.is_file() and entry_name in self.skip_file_names:
-                continue
-            if self.should_be_excluded(entry_path, excludes):
-                continue
-            if entry.is_file():
-                if is_binary_file(entry_path):
+            dirs[:] = sorted(d for d in dirs if not d.startswith('.') and d not in self.skip_dir_names
+                             and not _linked(os.path.join(root, d)))
+            for name in sorted(names):
+                if name.startswith('.') or name in self.skip_file_names or not self.is_code(name):
                     continue
-                if self.is_code(entry_name):
-                    files.append(entry_path)
-                continue
-            for file in self.find(entry_path, excludes=excludes):
-                files.append(file)
-        logger.debug('在%s目录下找到%d个代码文件.', indir, len(files))
+                path = abspath(os.path.join(root, name))
+                if not self.should_be_excluded(path, excludes) and not _linked(path) and not binary(path):
+                    files.append(path)
         return files
 
 
+def _raise_error(error):
+    raise error
+
+
+def _linked(path):
+    return os.path.islink(path) or bool(getattr(os.lstat(path), 'st_file_attributes', 0) & 1024)
+
+
 def collect_code_files(indirs, exts, excludes, skip_dir_names=None, skip_file_names=None):
-    """
-    收集所有代码文件路径
-    
-    Args:
-        indirs: 源码目录列表
-        exts: 后缀列表
-        excludes: 排除路径列表（绝对路径）
-        skip_dir_names: 跳过目录名列表
-        skip_file_names: 跳过文件名列表
-        
-    Returns:
-        文件路径列表（绝对路径）
-    """
-    finder = CodeFinder(exts, skip_dir_names=skip_dir_names, skip_file_names=skip_file_names)
-    files = []
-    for indir in indirs:
-        files.extend(finder.find(indir, excludes=excludes))
-    return files
+    finder = CodeFinder(exts, skip_dir_names, skip_file_names)
+    unique = {}
+    for folder in indirs:
+        for path in finder.find(folder, excludes):
+            unique.setdefault(os.path.normcase(os.path.realpath(path)), path)
+    return list(unique.values())
+
+
+def select_files(files, selected):
+    if selected is None:
+        return files
+    available = {os.path.normcase(abspath(f)): f for f in files}
+    result = []
+    for path in selected:
+        key = os.path.normcase(abspath(path))
+        if key not in available:
+            raise ValueError(f'文件失效、重复或被排除，请重新扫描并确认选择：{path}')
+        result.append(available[key])
+    return result
 
 
 def collect_all_file_extensions(indirs, excludes, skip_dir_names=None, skip_file_names=None):
@@ -134,7 +146,7 @@ def collect_all_file_extensions(indirs, excludes, skip_dir_names=None, skip_file
             if CodeFinder.should_be_excluded(root_path, excludes):
                 dirs[:] = []
                 continue
-            dirs[:] = [d for d in dirs if not d.startswith('.') and d not in skip_dir_names]
+            dirs[:] = [d for d in dirs if not d.startswith('.') and d not in skip_dir_names and not _linked(os.path.join(root,d))]
             for name in files:
                 if name.startswith('.'):
                     continue
@@ -143,7 +155,7 @@ def collect_all_file_extensions(indirs, excludes, skip_dir_names=None, skip_file
                 file_path = abspath(os.path.join(root, name))
                 if CodeFinder.should_be_excluded(file_path, excludes):
                     continue
-                if is_binary_file(file_path):
+                if _linked(file_path) or binary(file_path):
                     continue
                 ext = os.path.splitext(name)[1].lower().lstrip('.')
                 if ext:
@@ -170,63 +182,10 @@ def count_total_lines(files, skip_blank_lines, skip_comment_lines, comment_chars
             - blank_lines: 空行数
             - raw_lines: 原始总行数（未过滤）
     """
-    total_filtered = 0
-    code_lines = 0
-    comment_lines = 0
-    blank_lines = 0
-    raw_lines = 0
-    
+    from collections import Counter
+    totals = Counter()
     for file in files:
-        content = decode_content(file, encoding)
-        language = get_language_by_extension(file)
-        
-        # 统计原始行数
-        raw_file_lines = content.splitlines()
-        raw_lines += len(raw_file_lines)
-        
-        # 统计注释行（去除注释后的行数差）
-        if language:
-            stripped = strip_comments(content, language)
-            stripped_lines = stripped.splitlines()
-            
-            # 统计空行
-            for line in raw_file_lines:
-                if not line.strip():
-                    blank_lines += 1
-            
-            # 统计注释行（原始行数 - 去除注释后的行数 - 空行）
-            # 这是一个近似值，因为注释可能和代码在同一行
-            lines_after_comment_removal = len([l for l in stripped_lines if l.strip()])
-            file_blank = sum(1 for line in raw_file_lines if not line.strip())
-            file_comment = len(raw_file_lines) - lines_after_comment_removal - file_blank
-            comment_lines += file_comment
-            
-            # 统计代码行
-            code_lines += lines_after_comment_removal
-        else:
-            # 无法识别语言时，使用简单的前缀匹配
-            for line in raw_file_lines:
-                stripped = line.strip()
-                if not stripped:
-                    blank_lines += 1
-                elif any(stripped.startswith(ch) for ch in comment_chars):
-                    comment_lines += 1
-                else:
-                    code_lines += 1
-        
-        # 统计过滤后的行数
-        lines = filter_lines(
-            content, language,
-            skip_blank_lines,
-            skip_comment_lines,
-            comment_chars
-        )
-        total_filtered += len(lines)
-    
-    return {
-        'total_lines': total_filtered,
-        'code_lines': code_lines,
-        'comment_lines': comment_lines,
-        'blank_lines': blank_lines,
-        'raw_lines': raw_lines
-    }
+        _, stats = process_source(decode_content(file, encoding), get_language_by_extension(file),
+                                  skip_blank_lines, skip_comment_lines, comment_chars)
+        totals.update(stats)
+    return dict(totals)
