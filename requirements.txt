@@ -1,10 +1,19 @@
-click
-python-docx
-PyQt5
-PyQt-Fluent-Widgets
-pywin32; sys_platform == "win32"
+click==8.4.2
+colorama==0.4.6; sys_platform == "win32"
+python-docx==1.2.0
+lxml==6.1.1
+typing_extensions==4.15.0
+PyQt5==5.15.11
+PyQt5-Qt5==5.15.2
+PyQt5-sip==12.18.0
+PyQt-Fluent-Widgets==1.11.2
+PyQt5-Frameless-Window==0.8.1
+darkdetect==0.8.0
+pywin32==312; sys_platform == "win32"
 pypdfium2==5.15.2
 Pygments==2.21.0
+pathspec==1.1.1
+regex==2026.9.29
 tree-sitter==0.26.1
 tree-sitter-java==0.23.5
 tree-sitter-go==0.25.0
@@ -12,3 +21,6 @@ tree-sitter-c==0.24.2
 tree-sitter-cpp==0.23.4
 tree-sitter-typescript==0.23.2
 tree-sitter-javascript==0.25.0
+tree-sitter-bash==0.25.1
+tree-sitter-rust==0.24.2
+tree-sitter-yaml==0.7.2

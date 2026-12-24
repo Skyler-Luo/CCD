@@ -2,51 +2,59 @@
 """
 注释前缀选择对话框组件
 """
+
 from PyQt5.QtCore import QEvent, Qt
 from PyQt5.QtWidgets import (
-    QDialog, QListWidgetItem, QAbstractItemView, QDialogButtonBox, QStyle, QStyleOptionViewItem, QVBoxLayout, QHBoxLayout, QWidget
+    QListWidgetItem,
+    QAbstractItemView,
+    QDialogButtonBox,
+    QStyle,
+    QStyleOptionViewItem,
+    QVBoxLayout,
+    QHBoxLayout,
+    QWidget,
 )
-from qfluentwidgets import (
-    PushButton, ListWidget, CaptionLabel, StrongBodyLabel, FluentStyleSheet, isDarkTheme
-)
+from qfluentwidgets import PushButton, ListWidget, CaptionLabel, isDarkTheme
 from src.utils.theme_utils import set_window_dark_title_bar
 
 # 注释前缀映射
 COMMENT_PREFIX_BY_LANG = {
-    'python': ['#', '"""', "'''"],
-    'javascript': ['//', '/*', '*/'],
-    'typescript': ['//', '/*', '*/'],
-    'go': ['//', '/*', '*/'],
-    'php': ['//', '#', '/*', '*/'],
-    'csharp': ['//', '/*', '*/'],
-    'kotlin': ['//', '/*', '*/'],
-    'swift': ['//', '/*', '*/'],
-    'rust': ['//', '/*', '*/'],
-    'dart': ['//', '/*', '*/'],
-    'scala': ['//', '/*', '*/'],
-    'sql': ['--', '/*', '*/'],
-    'r': ['#'],
-    'lua': ['--', '--[[', ']]'],
-    'powershell': ['#', '<#', '#>'],
-    'yaml': ['#'],
-    'java': ['//', '/*', '*/'],
-    'c': ['//', '/*', '*/'],
-    'cpp': ['//', '/*', '*/'],
-    'html': ['<!--', '-->'],
-    'xml': ['<!--', '-->'],
-    'css': ['/*', '*/'],
-    'shellscript': ['#'],
-    'ruby': ['#', '=begin', '=end'],
-    'perl': ['#', '=begin', '=end']
+    "python": ["#", '"""', "'''"],
+    "javascript": ["//", "/*", "*/"],
+    "typescript": ["//", "/*", "*/"],
+    "go": ["//", "/*", "*/"],
+    "php": ["//", "#", "/*", "*/"],
+    "csharp": ["//", "/*", "*/"],
+    "kotlin": ["//", "/*", "*/"],
+    "swift": ["//", "/*", "*/"],
+    "rust": ["//", "/*", "*/"],
+    "dart": ["//", "/*", "*/"],
+    "scala": ["//", "/*", "*/"],
+    "sql": ["--", "/*", "*/"],
+    "r": ["#"],
+    "lua": ["--", "--[[", "]]"],
+    "powershell": ["#", "<#", "#>"],
+    "yaml": ["#"],
+    "java": ["//", "/*", "*/"],
+    "c": ["//", "/*", "*/"],
+    "cpp": ["//", "/*", "*/"],
+    "html": ["<!--", "-->"],
+    "xml": ["<!--", "-->"],
+    "css": ["/*", "*/"],
+    "shellscript": ["#"],
+    "ruby": ["#", "=begin", "=end"],
+    "perl": ["#", "=begin", "=end"],
 }
 
-from src.ui.prompts import Panel, header as panel_header, search_list, finish
+from src.ui.prompts import Panel, header as panel_header, search_list
+
 
 class CommentPrefixDialog(Panel):
     """注释前缀选择对话框"""
+
     def __init__(self, langs, selected_langs, parent=None):
         super().__init__(parent)
-        self.setWindowTitle('选择注释前缀')
+        self.setWindowTitle("选择注释前缀")
         self.resize(500, 570)
         self.setAttribute(Qt.WA_StyledBackground, True)
 
@@ -56,16 +64,16 @@ class CommentPrefixDialog(Panel):
         layout.setContentsMargins(16, 16, 16, 16)
         layout.setSpacing(12)
 
-        panel_header(layout,'注释前缀','选择语言，为未识别的文件补充注释规则。','EDIT')
+        panel_header(layout, "注释前缀", "选择语言，为未识别的文件补充注释规则。", "EDIT")
         self.list_widget = ListWidget()
-        search_list(layout,self.list_widget,'搜索语言或注释符号')
+        search_list(layout, self.list_widget, "搜索语言或注释符号")
         self.list_widget.setSelectionMode(QAbstractItemView.NoSelection)
         self.list_widget.setAlternatingRowColors(False)
         for lang in langs:
             prefixes = list(COMMENT_PREFIX_BY_LANG.get(lang, []))
-            if lang in ('c', 'cpp', 'java', 'javascript', 'typescript') and '//' not in prefixes:
-                prefixes.insert(0, '//')
-            label = '{}  ({})'.format(lang, ', '.join(prefixes)) if prefixes else lang
+            if lang in ("c", "cpp", "java", "javascript", "typescript") and "//" not in prefixes:
+                prefixes.insert(0, "//")
+            label = "{}  ({})".format(lang, ", ".join(prefixes)) if prefixes else lang
             item = QListWidgetItem(label)
             item.setData(Qt.UserRole, lang)
             if lang in selected_langs:
@@ -80,13 +88,13 @@ class CommentPrefixDialog(Panel):
         action_layout = QHBoxLayout(action_row)
         action_layout.setContentsMargins(0, 0, 0, 0)
         action_layout.setSpacing(8)
-        self.select_all_btn = PushButton('全选')
-        self.clear_btn = PushButton('取消全选')
+        self.select_all_btn = PushButton("全选")
+        self.clear_btn = PushButton("取消全选")
         action_layout.addWidget(self.select_all_btn)
         action_layout.addWidget(self.clear_btn)
         action_layout.addStretch(1)
-        self.count_label = CaptionLabel('')
-        self.count_label.setStyleSheet('font-size: 12px;')
+        self.count_label = CaptionLabel("")
+        self.count_label.setStyleSheet("font-size: 12px;")
         action_layout.addWidget(self.count_label)
         layout.addWidget(action_row)
 
@@ -113,9 +121,7 @@ class CommentPrefixDialog(Panel):
                 else:
                     option.state |= QStyle.State_Off
                 check_rect = self.list_widget.style().subElementRect(
-                    QStyle.SE_ItemViewItemCheckIndicator,
-                    option,
-                    self.list_widget
+                    QStyle.SE_ItemViewItemCheckIndicator, option, self.list_widget
                 )
                 if not check_rect.contains(event.pos()):
                     item.setCheckState(Qt.Unchecked if item.checkState() == Qt.Checked else Qt.Checked)
@@ -133,7 +139,7 @@ class CommentPrefixDialog(Panel):
     def _update_count(self):
         total = self.list_widget.count()
         checked = sum(1 for i in range(total) if self.list_widget.item(i).checkState() == Qt.Checked)
-        self.count_label.setText('已选 {} / {}'.format(checked, total))
+        self.count_label.setText("已选 {} / {}".format(checked, total))
 
     def get_selected_langs(self):
         selected = []

@@ -1,123 +1,127 @@
 <div align="center">
   <img src="assets/logo.png" width="88" alt="CCD">
   <h1>CCD · 软件著作权源码文档生成器</h1>
-  <p>从项目目录选取源码，检查过滤结果，按指定版式生成 Word 和 PDF。</p>
+  <p>从项目里选取完整源文件，逐行核对过滤结果，用 Word 实际分页，再导出可编辑的 DOCX 和 PDF。</p>
 </div>
 
-[![浅色工作台 · 源码配置](assets/screenshots/workspace.png)](assets/screenshots/workspace.png)
+[![浅色工作台与版式示意](assets/screenshots/workspace.png)](assets/screenshots/workspace.png)
 
-点击截图查看 2800 × 1800 原图。展开下方两项可查看深色排版和实际文档预览。
+点击图片查看 3500 × 2250 原图。以下截图均来自 CCD 的实际窗口。
 
 <details>
-<summary>深色模式 · 字体、段落和页面边距</summary>
+<summary>源码管理 · 目录勾选、输出顺序与逐行对照</summary>
 
-[![深色模式下的页面排版](assets/screenshots/layout.png)](assets/screenshots/layout.png)
+[![原始源码与过滤结果](assets/screenshots/source.png)](assets/screenshots/source.png)
 
 </details>
 
 <details>
-<summary>文档预览 · 翻页、缩放和前后 30 页定位</summary>
+<summary>深色模式 · 字体、行距与页面边距</summary>
 
-[![文档预览窗口](assets/screenshots/preview.png)](assets/screenshots/preview.png)
+[![深色排版工作台](assets/screenshots/layout.png)](assets/screenshots/layout.png)
+
+</details>
+
+<details>
+<summary>文档预览 · 真实分页、双页阅读与源码定位</summary>
+
+[![预览 Word 导出的 PDF](assets/screenshots/preview.png)](assets/screenshots/preview.png)
 
 </details>
 
 ## Windows 下载
 
-| v2.0.5 | 适用场景 |
+在 [GitHub Releases](https://github.com/Skyler-Luo/CCD/releases) 中选择对应版本。下表介绍 v2.1.0 的 Windows x64 文件，已发布版本以下载页为准。
+
+| 文件名后缀 | 适用场景 |
 | --- | --- |
-| [单文件 EXE](https://github.com/Skyler-Luo/CCD/releases/download/v2.0.5/CCD-v2.0.5-standalone.exe) | 直接启动图形界面，无需安装 Python |
-| [单文件 ZIP](https://github.com/Skyler-Luo/CCD/releases/download/v2.0.5/CCD-v2.0.5-standalone.zip) | 含主程序、使用说明和许可证 |
-| [完整版 ZIP](https://github.com/Skyler-Luo/CCD/releases/download/v2.0.5/CCD-v2.0.5-full.zip) | 完整解压后运行 `CCD/CCD.exe`，或使用同目录的 `ccd-cli.exe` |
-| [SHA-256 校验值](https://github.com/Skyler-Luo/CCD/releases/download/v2.0.5/CCD-v2.0.5-SHA256.txt) | 在 PowerShell 中运行 `Get-FileHash 文件名` 核对下载内容 |
+| `setup-x64.msi` | 安装到当前用户的 `%LOCALAPPDATA%\Programs\CCD`，添加开始菜单快捷方式 |
+| `portable.zip` | 解压到可写目录后打开 `CCD\CCD.exe`。保留 `portable.flag`，偏好、草稿、日志和项目历史存入旁边的 `Data` 目录 |
+| `full.zip` | 完整解压后使用 `CCD\CCD.exe` 和同目录的 `ccd-cli.exe`。个人设置独立于程序目录 |
+| `standalone.exe` | 只需图形界面时直接启动单文件版 |
+| `standalone.zip` | 单文件程序、说明、截图和许可证 |
+| `SHA256.txt` | 下载文件校验清单。放在下载文件旁，在命令面板选择“下载文件校验”，或用 `Get-FileHash` 核对 |
 
-普通 DOCX 生成无需 Word。**实际分页预览、前后 30 页截取、逐页检查和 PDF 导出需要 Windows 桌面版 Microsoft Word。**
+以上程序无需另外安装 Python。**生成完整 DOCX 不依赖 Word**。真实分页预览、按页提取、实测选取、智能试排和 PDF 导出需要 Windows 上可正常启动的 Microsoft Word 桌面版。没有 Word 时，关闭“前 30 页 + 后 30 页”和“同时导出 PDF”，并清空自定义页码。
 
-## 第一次生成文档
+## 从源码到文档
 
-1. **源码配置**　拖入源码目录或添加文件，确认后缀，按需读取 `.gitignore`。扫描后打开「目录与选取」，调整文件顺序，对照原始源码和过滤结果。
-2. **源码检查**　查看行数、长行、重复内容、空文件和疑似敏感信息。检测和脱敏可能遗漏或误报，分享前请复核正文。CSV 报告可能包含本地路径。
-3. **文档设置**　填写软件名称和版本，确认页眉、输出文件名和保存位置。可以保存为 `.ccd.json` 项目，供后续修改或批量生成使用。
-4. **页面排版**　选择行距预设或调整字体、页边距、行号、页码与代码高亮。右侧 A4 示意图不计算长行折行，点击眼睛图标查看实际分页，使用书签跳转到对应文件。
-5. **生成文档**　选择是否同时导出 PDF，点击「生成文档」。启用前后 30 页模式时，超过 60 页的文档保留开头和末尾各 30 页，不超过 60 页则保留全文。生成后请核对页数和内容。
+1. **导入项目**。从首页新建、打开或拖入源码。按目录或文件设置后缀、排除路径和编码，可启用各级 `.gitignore` 规则。
+2. **检查源码**。在“源码管理”里按模块勾选、搜索正文、查看原文与过滤结果，按需恢复原始行或给单个文件指定编码和过滤规则。可以拖动输出顺序，锁定必选文件，用目标页数推荐完整文件组合。推荐项会标出入口、核心逻辑、测试、生成文件和重复内容。确认选择后才会应用。
+3. **设置文档**。填写软件名称、版本和著作权人，设置自动命名、页眉页脚、字体、行号、语法高亮及文件间隔。可保存自定义排版模板，也可载入自己的 DOCX 模板。模板原有正文和表格会保留。
+4. **核对分页**。右侧 A4 为版式示意，估算行数未计折行。智能排版使用临时文档测量实际页数，可指定目标页数和每页最低行数，末页除外。默认保留字号和页边距，放宽限制后才会尝试调整。可先预览建议再应用。
+5. **检查并导出**。“生成前检查”会报告文件变动、编码、敏感内容、疑似折行、字体、目标路径和文件占用等问题。对已有文档可检查空页、短页、页码连续性和 Word/PDF 页数。生成时先写临时文件，截取或 PDF 转换失败时保留原有输出。
+6. **整理材料**。在材料中心生成软件信息清单、检查报告和说明书框架，添加其他材料，比较两份 DOCX 的文本，核对名称及版本后按自定义规则打包。说明书中的操作说明和截图需要自行补齐。
 
-常用快捷键：`Ctrl+N` 新建、`Ctrl+O` 打开、`Ctrl+S` 保存、`Ctrl+Shift+S` 另存为、`Ctrl+Enter` 生成。
+## 页面与源码定位
 
-「材料工具」可生成文件清单、说明书框架和 ZIP，比较正文差异，核对名称和版本。名称检索范围为正文与普通页眉。
+- 自定义范围优先于主界面的 60 页选项。`1-8,12,20-30` 指定原文页码，`+30,-30` 取前后各 30 页。重叠页只保留一次，原文不足 60 页时保留全文。可选择在各段保留原页码。
+- 预览支持连续、双页和单页阅读，提供缩略图、全文搜索、适应宽度、适应页面和实际大小。单击文件跳页，单击可唯一匹配的正文定位源码。双击文件查看原始行，橙色标出截取中未保留的行。
+- 修改源码或排版后按 `Ctrl+R` 刷新预览。相同配置和内容可复用缓存。应用会在预览与生成前核对文件内容，目录监听在大型项目中有数量上限，可用 `F5` 主动刷新。
 
-## 过滤规则与常见问题
+## 过滤、隐私与项目文件
 
-- **Python 三引号**　过滤独立的文档字符串和注释，保留赋值中的字符串，例如 `value = """#内容"""`。语法解析失败时仅过滤井号注释，请检查提示和原文件。
-- **统计与导出**　v2.0.5 修复了部分过滤规则下行数不一致、路径含逗号或分号时被拆分，以及非法控制字符导致 DOCX 写入失败的问题。过滤后没有源码时保留原文档。
-- **预览失败**　确认 Word 能正常打开文档，检查临时目录和输出目录是否可写，关闭占用目标文件的窗口。PDF 转换失败时可查看临时 DOCX。任务超时后可能仍有独立 Word 实例运行。
-- **诊断**　在设置中查看日志和缓存，仅打开可信项目和模板。主动检查更新会访问 GitHub，不会自动安装。
+- Python 会过滤文档字符串和独立的三引号注释，保留赋值、参数等位置的字符串及其内部空行。例如 `value = """#内容"""` 会保留。语法错误时会退回词法处理，词法分析失败时保留原文，请复核差异。
+- 支持多种语言的注释解析，包括 Shell 参数展开、YAML 字符串、Rust 嵌套注释。未知语言可设置整行注释前缀。每个文件过滤后为空时跳过，全部为空时停止生成。
+- 可启用输出副本脱敏，原始文件保持不变。规则只能发现部分凭据，请在分享前复查成品和日志。源码管理的原文列仍显示真实内容。只打开可信的项目和模板。主动检查更新时会连接 GitHub，不会自动安装。
+- 项目支持 `.ccd.json` 和 `.ccd`。保存采用相对路径，可读取旧版项目。覆盖保存前最多保留 10 份历史配置，历史不包含源码。首页可搜索、固定、复制、重新定位和恢复项目。
+- Windows 编译版可在设置里启用 `.ccd` 双击打开和 `.ccd.json` 右键菜单，普通 JSON 的默认应用保持不变。移动或卸载前可在原程序中取消关联。设置里还可调整缓存上限、日志保留时间和 Word 超时，执行环境诊断或清空缓存。
+
+## 快捷键
+
+| 按键 | 操作 |
+| --- | --- |
+| `Ctrl+Shift+P` | 搜索并执行命令 |
+| `Ctrl+N` / `Ctrl+O` / `Ctrl+S` / `Ctrl+Shift+S` | 新建、打开、保存、另存为 |
+| `Ctrl+P` / `Ctrl+Enter` | 真实分页预览、生成文档 |
+| `Ctrl+F` / `F5` | 查找源码、重新扫描 |
+| `Ctrl+Z` / `Ctrl+Y` | 撤销、重做配置修改 |
+| `Ctrl+B` / `Ctrl+,` | 折叠侧栏、打开设置 |
+| `F11` / `Ctrl+滚轮` | 全屏预览、缩放 |
+| `Esc` | 关闭弹窗或取消可中断任务 |
 
 ## 命令行
 
-在完整版解压后的 `CCD` 目录打开 PowerShell。示例中的源码目录和项目文件请替换为实际路径。
+在包含 `ccd-cli.exe` 的目录中打开 PowerShell，替换示例中的路径。源码环境可将 `.\ccd-cli.exe` 换成 `python cli.py`。
 
 ```powershell
-.\ccd-cli.exe -i ".\src" -e py -e cpp -o code.docx
-.\ccd-cli.exe -i ".\src" -e java --pages-60-mode --pdf -o submission.docx
-.\ccd-cli.exe --project ".\project.ccd.json"
+.\ccd-cli.exe -i .\src -e py -e js --gitignore --check
+.\ccd-cli.exe -i .\src -e py -e js --exclude .\src\tests --redact -t "示例软件 V1.0" -o .\code.docx
+.\ccd-cli.exe --project .\demo.ccd.json --pdf --ranges "1,3-4" -o .\sample.docx
+.\ccd-cli.exe --project .\demo.ccd --pages-60-mode --pdf -o .\extract.docx
+.\ccd-cli.exe --project .\demo.ccd --no-pages-60-mode --no-pdf -o .\complete.docx
+.\ccd-cli.exe --verify .\CCD-v2.1.0-SHA256.txt
 .\ccd-cli.exe --help
 ```
 
-### 常用参数
+- `--project` 读取项目配置，显式命令行参数覆盖对应配置。手动选择的文件仍须在扫描范围内。`--gui --project .\demo.ccd` 可直接打开图形工作台。
+- `-i`、`-e`、`--exclude` 和 `-c` 可重复指定。用 `--encoding` 指定编码，`--keep-blank-lines` 和 `--keep-comment-lines` 保留空行和注释，`--skip-blank-lines` 和 `--skip-comment-lines` 恢复过滤。
+- `--font-name`、`--font-size`、`--line-spacing`、`--space-before` 和 `--space-after` 控制版式。字号、行距和段间距以磅计，页边距以厘米计。`--template` 指定 DOCX 模板。
+- `--check` 不生成文档，检查发现错误返回 2。`--verify` 校验同目录内实际下载的文件，不一致或全部缺失会返回失败。自动化调用请核对退出码，命令行成功生成时会替换同名输出。
 
-| 参数 | 用途 | 示例 |
-| --- | --- | --- |
-| `--project` | 加载已保存的项目 | `--project project.ccd.json` |
-| `--pages-60-mode` | 前后各 30 页 | `--pages-60-mode` |
-| `-t, --title` | Word 页眉标题 | `--title "我的软件V1.0"` |
-| `-i, --indir` | 源码目录（可指定多个） | `-i ./src -i ./lib` |
-| `-e, --ext` | 提取的文件后缀（可指定多个） | `-e py -e java -e js` |
-| `-c, --comment-char` | 手动指定需要过滤的单行注释前缀（可多个） | `-c "#" -c "//"` |
-| `--font-name` | 字体名称 | `--font-name Consolas` |
-| `--font-size` | 字号大小 | `--font-size 10.5` |
-| `--space-before` | 段前间距 | `--space-before 0` |
-| `--space-after` | 段后间距 | `--space-after 2.3` |
-| `--line-spacing` | 固定行距（磅） | `--line-spacing 10.5` |
-| `--exclude` | 需要排除的目录/文件路径（可多个） | `--exclude ./tests` |
-| `-o, --outfile` | 输出的 Word 文件路径 | `-o code.docx` |
-| `--template` | 自定义 Word 模板文件路径 | `--template template.docx` |
-| `--encoding` | 文件读取编码（默认自动检测） | `--encoding utf-8` |
-| `--keep-blank-lines` | 保留空行（默认过滤空行） | - |
-| `--keep-comment-lines` | 保留注释（默认过滤注释） | - |
-| `--pdf` | 是否同时导出 PDF 文件（仅限 Windows） | - |
-| `--gui` | 启动图形界面 | - |
-| `-v, --verbose` | 打印更详细的调试日志 | - |
+## 源码运行与构建
 
-## 从源码运行
-
-在 Windows 上使用 Python 3.10 和独立环境。已有 `ccd` 环境可跳过创建命令。
+使用 64 位 Windows 和 Python 3.10。已有 `ccd` 环境可直接激活。
 
 ```powershell
-git clone https://github.com/Skyler-Luo/CCD.git
-cd CCD
-conda create -n ccd python=3.10
 conda activate ccd
 python -m pip install -r requirements.txt
 python main.py
 ```
 
 ```powershell
-python cli.py --help
 python -m unittest discover -s tests -v
-python -m pip install pyinstaller
-.\build_release.bat v2.0.5
+$env:CCD_TEST_GUI = "1"
+$env:CCD_TEST_WORD = "1"
+python -m unittest discover -s tests -v
+python -m pip install -r requirements-build.txt
+.\build_release.bat v2.1.0
+python scripts/check_release.py release/v2.1.0
 ```
 
-打包结果写入 `release/`，脚本会拒绝覆盖同版本文件。发布新版本前请同步修改 `src/core/studio.py` 中的版本号。
+默认测试不启动桌面 Word。开启上述变量后会使用临时项目操作 Qt 窗口和本机 Word。打包脚本要求版本号与 `src/core/studio.py` 一致，拒绝覆盖同版产物。校验脚本检查文件摘要、程序版本、DPI 声明、压缩包和命令行，并通过 Windows Installer 管理解压比对安装包文件。
 
-## 项目结构
-
-| 目录 | 内容 |
-| --- | --- |
-| `src/core/` | 扫描、语法解析、项目配置、Word 排版与 Office 自动化 |
-| `src/ui/` | 工作台、预览、后台任务和弹窗 |
-| `tests/` | 源码处理与导出回归测试 |
-| `scripts/` | 图标生成和 Windows 发布打包 |
+[Windows 工作流](.github/workflows/windows.yml) 对主分支和拉取请求执行自动化检查。手动触发可生成构建产物，推送匹配版本的 `v*` 标签时会在验证后创建 GitHub Release。
 
 ## 许可证
 

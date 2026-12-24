@@ -2,22 +2,30 @@
 """
 文件后缀选择对话框组件
 """
+
 from PyQt5.QtCore import QEvent, Qt
 from PyQt5.QtWidgets import (
-    QDialog, QListWidgetItem, QAbstractItemView, QDialogButtonBox, QStyle, QStyleOptionViewItem, QVBoxLayout, QHBoxLayout, QWidget
+    QListWidgetItem,
+    QAbstractItemView,
+    QDialogButtonBox,
+    QStyle,
+    QStyleOptionViewItem,
+    QVBoxLayout,
+    QHBoxLayout,
+    QWidget,
 )
-from qfluentwidgets import (
-    PushButton, ListWidget, CaptionLabel, StrongBodyLabel, FluentStyleSheet, isDarkTheme
-)
+from qfluentwidgets import PushButton, ListWidget, CaptionLabel, isDarkTheme
 from src.utils.theme_utils import set_window_dark_title_bar
 
-from src.ui.prompts import Panel, header as panel_header, search_list, finish
+from src.ui.prompts import Panel, header as panel_header, search_list
+
 
 class ExtensionSelectDialog(Panel):
     """文件后缀选择对话框"""
+
     def __init__(self, exts, selected, parent=None):
         super().__init__(parent)
-        self.setWindowTitle('选择文件后缀')
+        self.setWindowTitle("选择文件后缀")
         self.resize(500, 570)
         self.setAttribute(Qt.WA_StyledBackground, True)
 
@@ -27,9 +35,9 @@ class ExtensionSelectDialog(Panel):
         layout.setContentsMargins(16, 16, 16, 16)
         layout.setSpacing(12)
 
-        panel_header(layout,'文件后缀','勾选需要收录的文件类型。','CODE')
+        panel_header(layout, "文件后缀", "勾选需要收录的文件类型。", "CODE")
         self.list_widget = ListWidget()
-        search_list(layout,self.list_widget,'搜索后缀，例如 py')
+        search_list(layout, self.list_widget, "搜索后缀，例如 py")
         self.list_widget.setSelectionMode(QAbstractItemView.NoSelection)
         self.list_widget.setAlternatingRowColors(False)
         for ext in exts:
@@ -46,13 +54,13 @@ class ExtensionSelectDialog(Panel):
         action_layout = QHBoxLayout(action_row)
         action_layout.setContentsMargins(0, 0, 0, 0)
         action_layout.setSpacing(8)
-        self.select_all_btn = PushButton('全选')
-        self.clear_btn = PushButton('取消全选')
+        self.select_all_btn = PushButton("全选")
+        self.clear_btn = PushButton("取消全选")
         action_layout.addWidget(self.select_all_btn)
         action_layout.addWidget(self.clear_btn)
         action_layout.addStretch(1)
-        self.count_label = CaptionLabel('')
-        self.count_label.setStyleSheet('font-size: 12px;')
+        self.count_label = CaptionLabel("")
+        self.count_label.setStyleSheet("font-size: 12px;")
         action_layout.addWidget(self.count_label)
         layout.addWidget(action_row)
 
@@ -79,9 +87,7 @@ class ExtensionSelectDialog(Panel):
                 else:
                     option.state |= QStyle.State_Off
                 check_rect = self.list_widget.style().subElementRect(
-                    QStyle.SE_ItemViewItemCheckIndicator,
-                    option,
-                    self.list_widget
+                    QStyle.SE_ItemViewItemCheckIndicator, option, self.list_widget
                 )
                 if not check_rect.contains(event.pos()):
                     item.setCheckState(Qt.Unchecked if item.checkState() == Qt.Checked else Qt.Checked)
@@ -101,7 +107,7 @@ class ExtensionSelectDialog(Panel):
     def _update_count(self):
         total = self.list_widget.count()
         checked = sum(1 for i in range(total) if self.list_widget.item(i).checkState() == Qt.Checked)
-        self.count_label.setText('已选 {} / {}'.format(checked, total))
+        self.count_label.setText("已选 {} / {}".format(checked, total))
 
     def get_selected(self):
         selected = []

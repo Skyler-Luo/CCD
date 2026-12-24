@@ -2,95 +2,96 @@
 """
 实时日志查看对话框组件
 """
+
 import os
 from PyQt5.QtCore import Qt, QUrl
 from PyQt5.QtGui import QDesktopServices
-from PyQt5.QtWidgets import (
-    QDialog, QVBoxLayout, QHBoxLayout, QWidget, QMessageBox
-)
-from qfluentwidgets import (
-    PushButton, ComboBox, TextEdit, CaptionLabel, StrongBodyLabel, TitleLabel, FluentStyleSheet, isDarkTheme
-)
+from PyQt5.QtWidgets import QVBoxLayout, QHBoxLayout, QWidget
+from qfluentwidgets import PushButton, ComboBox, TextEdit, CaptionLabel, isDarkTheme
 from src.utils.theme_utils import set_window_dark_title_bar
 from src.utils.logger import Logger
+
 
 def format_file_size(size_bytes):
     """格式化文件大小"""
     if size_bytes < 1024:
-        return '{} B'.format(size_bytes)
+        return "{} B".format(size_bytes)
     elif size_bytes < 1024 * 1024:
-        return '{:.1f} KB'.format(size_bytes / 1024)
+        return "{:.1f} KB".format(size_bytes / 1024)
     elif size_bytes < 1024 * 1024 * 1024:
-        return '{:.1f} MB'.format(size_bytes / (1024 * 1024))
+        return "{:.1f} MB".format(size_bytes / (1024 * 1024))
     else:
-        return '{:.1f} GB'.format(size_bytes / (1024 * 1024 * 1024))
-
-from src.ui.prompts import Messages as QMessageBox, TextInput as QInputDialog
+        return "{:.1f} GB".format(size_bytes / (1024 * 1024 * 1024))
 
 
-from src.ui.prompts import Panel, header as panel_header, search_list, finish
+from src.ui.prompts import Messages as QMessageBox
+
+
+from src.ui.prompts import Panel, header as panel_header, finish
+
 
 class LogViewDialog(Panel):
     """日志查看对话框"""
+
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setWindowTitle('查看日志')
+        self.setWindowTitle("查看日志")
         # 去掉右上角的问号
         self.setWindowFlags(self.windowFlags() & ~Qt.WindowContextHelpButtonHint)
         self.resize(900, 600)
         self.setAttribute(Qt.WA_StyledBackground, True)
 
         set_window_dark_title_bar(self, isDarkTheme(), 0x002B2B2B if isDarkTheme() else 0x00F3F3F3)
-        
+
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 16, 16, 16)
         layout.setSpacing(12)
-        
+
         # 标题
-        panel_header(layout,'运行日志','查看任务进度和错误记录。日志仅保存在本机。','HISTORY')
-        
+        panel_header(layout, "运行日志", "查看任务进度和错误记录。日志仅保存在本机。", "HISTORY")
+
         # 日志类型选择
         type_row = QWidget()
         type_layout = QHBoxLayout(type_row)
         type_layout.setContentsMargins(0, 0, 0, 0)
         type_layout.setSpacing(8)
-        
-        type_label = CaptionLabel('显示')
+
+        type_label = CaptionLabel("显示")
         self.log_type_combo = ComboBox()
-        self.log_type_combo.addItems(['全部日志', '错误日志'])
+        self.log_type_combo.addItems(["全部日志", "错误日志"])
         self.log_type_combo.currentTextChanged.connect(self._load_log)
         type_layout.addWidget(type_label)
         type_layout.addWidget(self.log_type_combo)
         type_layout.addStretch(1)
-        
+
         # 按钮组
-        self.refresh_btn = PushButton('刷新')
-        self.open_dir_btn = PushButton('打开目录')
-        self.clear_btn = PushButton('清空日志')
+        self.refresh_btn = PushButton("刷新")
+        self.open_dir_btn = PushButton("打开目录")
+        self.clear_btn = PushButton("清空日志")
         type_layout.addWidget(self.refresh_btn)
         type_layout.addWidget(self.open_dir_btn)
         type_layout.addWidget(self.clear_btn)
-        
+
         layout.addWidget(type_row)
-        
+
         # 日志文本框
         self.log_text = TextEdit()
         self.log_text.setReadOnly(True)
-        self.log_text.setObjectName('codeView')
-        self.log_text.setPlaceholderText('暂无日志')
+        self.log_text.setObjectName("codeView")
+        self.log_text.setPlaceholderText("暂无日志")
         layout.addWidget(self.log_text)
-        
+
         # 底部状态信息
-        self.log_info_label = CaptionLabel('')
-        self.log_info_label.setStyleSheet('font-size: 12px;')
+        self.log_info_label = CaptionLabel("")
+        self.log_info_label.setStyleSheet("font-size: 12px;")
         layout.addWidget(self.log_info_label)
-        finish(layout,self,'关闭')
-        
+        finish(layout, self, "关闭")
+
         # 绑定事件
         self.refresh_btn.clicked.connect(self._load_log)
         self.open_dir_btn.clicked.connect(self._open_log_dir)
         self.clear_btn.clicked.connect(self._clear_log)
-        
+
         # 自动加载日志
         self._load_log()
 
@@ -98,51 +99,53 @@ class LogViewDialog(Panel):
         """获取当前选中的日志文件路径"""
         logger_instance = Logger()
         log_type = self.log_type_combo.currentText()
-        if log_type == '错误日志':
+        if log_type == "错误日志":
             return logger_instance.error_log_file
         else:
             return logger_instance.log_file
 
     def _show_msg(self, title, text, icon=QMessageBox.Information):
         """公用原生提示框"""
-        QMessageBox.information(self,title,text)
+        QMessageBox.information(self, title, text)
 
     def _load_log(self):
         """加载日志内容"""
         log_file = self._get_current_log_file()
         if not os.path.exists(log_file):
-            self.log_text.setText('日志文件不存在')
-            self.log_info_label.setText('加载失败')
+            self.log_text.setText("日志文件不存在")
+            self.log_info_label.setText("加载失败")
             return
-            
+
         try:
             size = os.path.getsize(log_file)
             size_str = format_file_size(size)
-            
-            with open(log_file, 'r', encoding='utf-8', errors='ignore') as f:
-                lines = f.readlines()
-                
-            total_lines = len(lines)
-            max_lines = 10000
-            
-            if total_lines > max_lines:
-                display_lines = lines[-max_lines:]
-                content = ''.join(display_lines)
-                content = f'... (省略前 {total_lines - max_lines} 行)\n\n' + content
-            else:
-                content = ''.join(lines)
-            
+
+            # Bound work on the GUI thread even for a huge or single-line log.
+            limit = 512 * 1024
+            with open(log_file, "rb") as f:
+                truncated = size > limit
+                if truncated:
+                    f.seek(-limit, os.SEEK_END)
+                text = f.read(limit).decode("utf-8", errors="replace")
+            lines = text.splitlines(keepends=True)
+            total_lines = min(len(lines), 5000)
+            content = "".join(lines[-5000:])
+            if truncated or len(lines) > 5000:
+                content = "已省略较早的日志。完整内容请打开日志目录。\n\n" + content
+
             self.log_text.setPlainText(content)
-            
+
             cursor = self.log_text.textCursor()
             cursor.movePosition(cursor.End)
             self.log_text.setTextCursor(cursor)
-            
-            self.log_info_label.setText(f'{os.path.basename(log_file)}    ·    {size_str}    ·    共 {total_lines:,} 行')
-            
+
+            self.log_info_label.setText(
+                f"{os.path.basename(log_file)}    ·    {size_str}    ·    显示 {total_lines:,} 行"
+            )
+
         except Exception as e:
-            self.log_text.setText(f'读取日志失败:\n{str(e)}')
-            self.log_info_label.setText('读取失败')
+            self.log_text.setText(f"读取日志失败:\n{str(e)}")
+            self.log_info_label.setText("读取失败")
 
     def _open_log_dir(self):
         """打开日志目录"""
@@ -151,16 +154,16 @@ class LogViewDialog(Panel):
         if os.path.exists(log_dir):
             QDesktopServices.openUrl(QUrl.fromLocalFile(log_dir))
         else:
-            self._show_msg('目录不存在', f'日志目录不存在:\n{log_dir}', QMessageBox.Warning)
+            self._show_msg("目录不存在", f"日志目录不存在:\n{log_dir}", QMessageBox.Warning)
 
     def _clear_log(self):
         """清空当前日志文件"""
-        if QMessageBox.question(self,'清空日志','当前日志将被清空，操作无法撤销。')==QMessageBox.Yes:
+        if QMessageBox.question(self, "清空日志", "当前日志将被清空，操作无法撤销。") == QMessageBox.Yes:
             log_file = self._get_current_log_file()
             try:
-                with open(log_file, 'w', encoding='utf-8') as f:
-                    f.write('')
+                with open(log_file, "w", encoding="utf-8") as f:
+                    f.write("")
                 self._load_log()
-                self._show_msg('成功', '日志已清空', QMessageBox.Information)
+                self._show_msg("成功", "日志已清空", QMessageBox.Information)
             except Exception as e:
-                self._show_msg('失败', f'清空日志失败:\n{str(e)}', QMessageBox.Critical)
+                self._show_msg("失败", f"清空日志失败:\n{str(e)}", QMessageBox.Critical)

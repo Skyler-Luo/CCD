@@ -1,0 +1,92 @@
+name: Windows checks and distribution
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: windows-latest
+    outputs:
+      released: ${{ steps.existing.outputs.released }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+          architecture: x64
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - run: python -m pip check
+      - run: python -m unittest discover -s tests -v
+        env:
+          CCD_TEST_GUI: '1'
+          QT_QPA_PLATFORM: offscreen
+      - name: Check for a release already published with this tag
+        id: existing
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view $env:GITHUB_REF_NAME --repo $env:GITHUB_REPOSITORY --json url --jq .url
+          if ($LASTEXITCODE -eq 0) { 'released=true' >> $env:GITHUB_OUTPUT }
+          exit 0
+
+  build:
+    needs: check
+    if: github.event_name == 'workflow_dispatch' || (startsWith(github.ref, 'refs/tags/v') && needs.check.outputs.released != 'true')
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+          architecture: x64
+          cache: pip
+      - run: python -m pip install -r requirements-build.txt
+      - name: Build and verify release assets
+        shell: pwsh
+        run: |
+          $tag = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME } else {
+              python -c "from scripts.windows_build import app_version;print('v'+app_version())"
+          }
+          python scripts/package_release.py $tag release
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python scripts/check_release.py release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CCD-windows-x64
+          path: release/*
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: write
+    runs-on: windows-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: CCD-windows-x64
+          path: release
+      - name: Create release for an existing version tag
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Publishing a prepared draft can also trigger a tag push.
+          $existing = gh release view $env:GITHUB_REF_NAME --repo $env:GITHUB_REPOSITORY --json url --jq .url
+          if ($LASTEXITCODE -eq 0) {
+              Write-Host "Release already exists. Keeping its original files. $existing"
+              exit 0
+          }
+          $files = (Get-ChildItem -File release).FullName
+          gh release create $env:GITHUB_REF_NAME @files --verify-tag --repo $env:GITHUB_REPOSITORY --generate-notes
